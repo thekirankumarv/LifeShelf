@@ -202,8 +202,9 @@ export function usePreview(blob: Blob | null, name = ''): Preview {
     };
     if (!blob) done(null, 'loading');
     else if (isImage({ type: blob.type, name })) void toJpeg(blob, 2400, 0.9).then((j) => done(j, 'image'));
-    else if (isPdf({ type: blob.type, name })) done(blob, 'pdf');
-    else if (blob.type.startsWith('text/')) done(blob, 'text');
+    // Files are re-labelled with an inert type, so a renamed HTML file can never run as a page on this origin.
+    else if (isPdf({ type: blob.type, name })) done(new Blob([blob], { type: 'application/pdf' }), 'pdf');
+    else if (blob.type === 'text/plain' || blob.type === 'text/csv') done(new Blob([blob], { type: 'text/plain;charset=utf-8' }), 'text');
     else done(null, 'none');
     return () => {
       cancelled = true;

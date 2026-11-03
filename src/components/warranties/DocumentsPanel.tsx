@@ -315,7 +315,13 @@ function PreviewDialog({ state, onClose }: { state: { doc: ProductDocument; blob
       ) : preview.kind === 'image' ? (
         <img src={preview.url!} alt={state!.doc.name} className="mx-auto max-h-[70dvh] rounded-xl object-contain" />
       ) : preview.kind === 'pdf' || preview.kind === 'text' ? (
-        <iframe src={preview.url!} title={state!.doc.name} className="h-[70dvh] w-full rounded-xl border border-line bg-white" />
+        <iframe
+          src={preview.url!}
+          title={state!.doc.name}
+          // Text gets a fully sandboxed frame; Chrome's PDF viewer does not work inside one, and PDFs are forced to application/pdf.
+          sandbox={preview.kind === 'text' ? '' : undefined}
+          className="h-[70dvh] w-full rounded-xl border border-line bg-white"
+        />
       ) : (
         <div className="flex flex-col items-center gap-2 py-14 text-center">
           <FileText className="size-8 text-muted" />
