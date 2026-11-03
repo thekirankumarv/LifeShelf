@@ -1,0 +1,873 @@
+'use client';
+
+import { formatDistanceToNow, parseISO } from 'date-fns';
+import { useRouter } from 'next/navigation';
+import {
+  Check,
+  CloudUpload,
+  Download,
+  ExternalLink,
+  FolderOpen,
+  FolderPlus,
+  HardDrive,
+  Link2,
+  LogOut,
+  Pencil,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { db, updateSettings, type AppSettings } from '@/lib/db';
+import { googleSignIn, logout, signOutAndErase, useAuth } from '@/lib/google/auth';
+import { DriveAuthError, parseFolderId, validateFolder } from '@/lib/google/drive';
+import { adoptRoot, createRoot, ensureLayout, findExistingRoot } from '@/lib/google/vault';
+import { describeLoss, markDecided, prepareForErase, runAutoBackup, refreshBackupState, useBackupState } from '@/lib/backup/autobackup';
+import { pickDriveFolder, pickerAvailable } from '@/lib/google/picker';
+import { soonDaysFor } from '@/lib/items';
+import { syncPendingUploads, verifyDriveFiles } from '@/lib/documents';
+import { backupBlob, backupFileName, describeContents, downloadBlob, localContents, fetchDriveBackup, listDriveBackups, parseBackup, restoreBackup, saveBackupToDrive, type BackupFile, type DriveBackup } from '@/lib/backup/backup';
+import { askPermission, sendTestNotification, usePermission } from '@/lib/notify';
+import { useCategories, useOnline, usePendingUploadCount, useProducts, useSettings } from '@/lib/hooks';
+import SettingsGuides from '@/components/settings/SettingsGuides';
+import { InstallSettingsRow } from '@/components/shell/InstallApp';
+import { confirm, toast } from '@/components/ui/overlay';
+import { Button, Field, IconButton, Input, PageHeader, Panel, Select, Toggle, cn } from '@/components/ui/primitives';
+
+const SECTIONS = [
+  ['account', 'Account'],
+  ['drive', 'Google Drive'],
+  ['storage', 'Sync and storage'],
+  ['backup', 'Backup and restore'],
+  ['notifications', 'Notifications'],
+  ['categories', 'Warranty categories'],
+  ['preferences', 'Preferences'],
+  ['help', 'Setup guides'],
+] as const;
+
+/** Runs a Drive action; on an expired session, offers to reconnect and retries once. */
+async function drive<T>(fn: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof DriveAuthError) {
+      try {
+        await googleSignIn();
+        return await fn();
+      } catch (e2) {
+        toast((e2 as Error).message, 'error');
+        return;
+      }
+    }
+    toast((e as Error).message, 'error');
+  }
+}
+
+export default function SettingsPage() {
+  const settings = useSettings();
+  const [active, setActive] = useState('account');
+
+  useEffect(() => {
+    const els = SECTIONS.map(([id]) => document.getElementById(id)).filter(Boolean) as HTMLElement[];
+    const io = new IntersectionObserver(
+      (entries) => {
+        const top = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+        if (top) setActive(top.target.id);
+      },
+      { rootMargin: '-20% 0px -70% 0px' },
+    );
+    els.forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, []);
+
+  return (
+    <div>
+      <PageHeader title="Settings" subtitle="Your Google Drive connection, backups, reminders and preferences." />
+      <div className="grid gap-10 lg:grid-cols-[180px_minmax(0,1fr)]">
+        <nav className="sticky top-12 hidden self-start lg:block" aria-label="Settings sections">
+          <ul className="flex flex-col gap-0.5 border-l border-line">
+            {SECTIONS.map(([id, label]) => (
+              <li key={id}>
+                <a
+                  href={`#${id}`}
+                  className={cn(
+                    '-ml-px block border-l-2 py-1.5 pl-4 text-sm transition-colors',
+                    active === id ? 'border-ink font-medium text-ink' : 'border-transparent text-muted hover:text-ink',
+                  )}
+                >
+                  {label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+
+        <div className="flex min-w-0 flex-col gap-14">
+          <AccountSection />
+          <DriveSection settings={settings} />
+          <StorageSection settings={settings} />
+          <BackupSection settings={settings} />
+          <NotificationsSection settings={settings} />
+          <CategoriesSection />
+          <PreferencesSection settings={settings} />
+          <Section id="help" title="Setup guides" description="Step by step help for each part of LifeShelf.">
+            <SettingsGuides />
+          </Section>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Section({ id, title, description, children }: { id: string; title: string; description?: string; children: ReactNode }) {
+  return (
+    <section id={id} className="scroll-mt-20 lg:scroll-mt-12">
+      <h2 className="font-display text-2xl font-semibold tracking-tight">{title}</h2>
+      {description && <p className="mt-1 mb-5 text-[15px] text-muted">{description}</p>}
+      {!description && <div className="mb-5" />}
+      {children}
+    </section>
+  );
+}
+
+function SettingRow({ title, body, control, className }: { title: ReactNode; body?: ReactNode; control?: ReactNode; className?: string }) {
+  return (
+    <div className={cn('flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-4', className)}>
+      <div className="min-w-0 flex-1 basis-60">
+        <div className="text-[15px] font-medium">{title}</div>
+        {body && <div className="mt-0.5 text-sm text-muted">{body}</div>}
+      </div>
+      {control && <div className="flex shrink-0 flex-wrap items-center gap-2">{control}</div>}
+    </div>
+  );
+}
+
+/** Backs up first when possible, then confirms with an honest account of anything that would be lost. */
+async function confirmErase(title: string, confirmLabel: string) {
+  toast('Saving to Google Drive first…', 'info');
+  const loss = describeLoss(await prepareForErase());
+  return confirm({
+    title,
+    body: loss ? (
+      <>
+        This permanently deletes <strong>{loss}</strong>. Reconnect Google Drive or download a backup file first if you might need them.
+      </>
+    ) : (
+      'Everything is backed up to your Google Drive, so you can restore it on any device. This erases only what is stored in this browser.'
+    ),
+    confirm: confirmLabel,
+    danger: true,
+  });
+}
+
+const ago = (iso?: string) => (iso ? `${formatDistanceToNow(parseISO(iso))} ago` : 'Never');
+
+/* ---------------- Account ---------------- */
+
+function AccountSection() {
+  const router = useRouter();
+  const { user, ready, hasToken } = useAuth();
+  const [busy, setBusy] = useState(false);
+  const signIn = async () => {
+    setBusy(true);
+    try {
+      await googleSignIn();
+      toast('Signed in');
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+    setBusy(false);
+  };
+  const eraseAndSignOut = async () => {
+    if (!(await confirmErase('Sign out and remove your data from this device?', 'Sign out and remove'))) return;
+    await signOutAndErase();
+    router.push('/');
+  };
+  return (
+    <Section id="account" title="Account" description="Sign in to keep documents and backups in your Google Drive and to scan bills. Everything else works without an account.">
+      <Panel className="divide-y divide-line">
+        {!ready ? (
+          <div className="h-[76px]" />
+        ) : user ? (
+          <>
+            <SettingRow
+              title={
+                <span className="flex items-center gap-3">
+                  {user.picture ? <img src={user.picture} alt="" className="size-10 rounded-full" referrerPolicy="no-referrer" /> : null}
+                  <span className="min-w-0">
+                    <span className="block truncate">{user.name ?? 'Google account'}</span>
+                    <span className="block truncate text-sm font-normal text-muted">{user.email}</span>
+                  </span>
+                </span>
+              }
+              control={
+                <>
+                  {!hasToken && <Button size="sm" variant="secondary" onClick={signIn} loading={busy}>Reconnect Drive</Button>}
+                  <Button size="sm" variant="ghost" icon={<LogOut className="size-4" />} onClick={() => (logout(), toast('Signed out'))}>
+                    Sign out
+                  </Button>
+                </>
+              }
+            />
+            <SettingRow
+              title="Using a shared computer?"
+              body="Sign out and erase everything LifeShelf saved in this browser. Your Drive copy stays safe."
+              control={<Button size="sm" variant="ghost" className="text-expired" onClick={eraseAndSignOut}>Sign out and remove data</Button>}
+            />
+          </>
+        ) : (
+          <SettingRow title="Not signed in" body="Your purchases are saved on this device." control={<GoogleButton onClick={signIn} loading={busy} />} />
+        )}
+      </Panel>
+    </Section>
+  );
+}
+
+function GoogleButton({ onClick, loading }: { onClick: () => void; loading?: boolean }) {
+  return (
+    <Button variant="secondary" onClick={onClick} loading={loading} icon={!loading && <GoogleG />}>
+      Sign in with Google
+    </Button>
+  );
+}
+
+function GoogleG() {
+  return (
+    <svg viewBox="0 0 48 48" className="size-4" aria-hidden>
+      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+    </svg>
+  );
+}
+
+/* ---------------- Drive ---------------- */
+
+type Check = { label: string; ok: boolean | null };
+
+function DriveSection({ settings }: { settings: AppSettings }) {
+  const { user } = useAuth();
+  const online = useOnline();
+  const [mode, setMode] = useState<'idle' | 'link'>('idle');
+  const [link, setLink] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [checks, setChecks] = useState<Check[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const connected = !!settings.googleDriveFolderId;
+  const changing = !connected || mode === 'link' || checks !== null;
+
+  const connect = async (folderId: string) => {
+    setError(null);
+    setChecks([
+      { label: 'Folder found', ok: null },
+      { label: 'It is a folder, not a file', ok: null },
+      { label: 'Not in the trash', ok: null },
+      { label: 'You can add files to it', ok: null },
+    ]);
+    const result = await validateFolder(folderId);
+    if (!result.ok) {
+      const r = result.reason;
+      const failedAt = r.includes('not found') ? 0 : r.includes('not a folder') ? 1 : r.includes('trash') ? 2 : r.includes('view access') ? 3 : 0;
+      setChecks((c) => c!.map((x, i) => ({ ...x, ok: i < failedAt ? true : i === failedAt ? false : null })));
+      setError(r);
+      return false;
+    }
+    setChecks((c) => c!.map((x) => ({ ...x, ok: true })));
+    await adoptRoot(result.folder);
+    await ensureLayout(result.folder.id);
+    await updateSettings({ googleDriveFolderId: result.folder.id, googleDriveFolderName: result.folder.name });
+    toast(`Connected to "${result.folder.name}"`);
+    setMode('idle');
+    setTimeout(() => setChecks(null), 2500);
+    void syncPendingUploads().then(() => verifyDriveFiles()).then(() => runAutoBackup()).catch(() => undefined);
+    return true;
+  };
+
+  const run = async (key: string, fn: () => Promise<unknown>) => {
+    setBusy(key);
+    await drive(fn);
+    setBusy(null);
+  };
+
+  const createFolder = () =>
+    run('create', async () => {
+      // Reuse the LifeShelf folder from another device before making a new one.
+      const folder = (await findExistingRoot()) ?? (await createRoot());
+      await connect(folder.id);
+    });
+
+  const pick = () =>
+    run('pick', async () => {
+      const picked = await pickDriveFolder();
+      if (picked) await connect(picked.id);
+    });
+
+  const fromLink = () => run('link', () => connect(parseFolderId(link)));
+
+  const disconnect = async () => {
+    if (!(await confirm({
+      title: 'Disconnect Google Drive?',
+      body: 'Your purchases and the files already in Drive stay as they are. New documents will wait on this device until you connect a folder again.',
+      confirm: 'Disconnect',
+    }))) return;
+    await updateSettings({ googleDriveFolderId: undefined, googleDriveFolderName: undefined });
+    toast('Drive disconnected');
+  };
+
+  return (
+    <Section id="drive" title="Google Drive" description="Invoices and warranty cards are kept in your own Google Drive, not on our servers.">
+      <Panel>
+        {connected && (
+          <SettingRow
+            title={
+              <span className="flex items-center gap-3">
+                <span className="flex size-10 items-center justify-center rounded-xl bg-covered-soft text-covered"><FolderOpen className="size-5" /></span>
+                <span>
+                  <span className="block">{settings.googleDriveFolderName ?? 'LifeShelf'}</span>
+                  <span className="block text-sm font-normal text-muted">Each purchase gets a subfolder here</span>
+                </span>
+              </span>
+            }
+            control={
+              <>
+                <a href={`https://drive.google.com/drive/folders/${encodeURIComponent(settings.googleDriveFolderId ?? "")}`} target="_blank" rel="noopener noreferrer">
+                  <Button size="sm" variant="ghost" icon={<ExternalLink className="size-4" />}>Open</Button>
+                </a>
+                <Button size="sm" variant="ghost" onClick={() => setMode(mode === 'link' ? 'idle' : 'link')}>Change folder</Button>
+                <Button size="sm" variant="ghost" onClick={disconnect}>Disconnect</Button>
+              </>
+            }
+          />
+        )}
+
+        {changing && (
+          <div className={cn('flex flex-col gap-5 p-5', connected && 'border-t border-line')}>
+            {!user ? (
+              <Step n={1} title="Sign in with Google" body="Allow LifeShelf to create and manage its own files in your Drive.">
+                <GoogleButton onClick={() => run('signin', googleSignIn)} loading={busy === 'signin'} />
+              </Step>
+            ) : (
+              <>
+                {!connected && <Step n={1} title="Signed in" body={user.email ?? ''} done />}
+                <Step n={connected ? undefined : 2} title={connected ? 'Pick a different folder' : 'Choose where files go'} body="Start fresh with a dedicated folder, or use one you already have.">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <OptionCard icon={<FolderPlus className="size-5" />} title="Use a LifeShelf folder" body="Recommended. Finds the one from your other devices, or creates it." onClick={createFolder} loading={busy === 'create'} disabled={!online} />
+                    {pickerAvailable() && (
+                      <OptionCard icon={<FolderOpen className="size-5" />} title="Choose a folder" body="Pick any folder from your Drive." onClick={pick} loading={busy === 'pick'} disabled={!online} />
+                    )}
+                  </div>
+                  <button className="mt-3 inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink" onClick={() => setMode(mode === 'link' ? 'idle' : 'link')}>
+                    <Link2 className="size-3.5" /> Paste a folder link instead
+                  </button>
+                  {mode === 'link' && (
+                    <div className="mt-3 flex gap-2">
+                      <Input value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://drive.google.com/drive/folders/…" aria-label="Drive folder link" />
+                      <Button className="h-11" onClick={fromLink} loading={busy === 'link'} disabled={!link.trim()}>Check folder</Button>
+                    </div>
+                  )}
+                  {mode === 'link' && (
+                    <p className="mt-2 text-xs text-muted">LifeShelf can only open folders it created or that you choose with the picker. If a pasted link fails, use Choose a folder.</p>
+                  )}
+                </Step>
+              </>
+            )}
+
+            {checks && (
+              <ul className="flex flex-col gap-1.5 rounded-xl bg-surface-2 p-4 text-sm" aria-live="polite">
+                {checks.map((c) => (
+                  <li key={c.label} className={cn('flex items-center gap-2', c.ok === null && 'text-muted')}>
+                    {c.ok === true ? <Check className="size-4 text-covered" /> : c.ok === false ? <X className="size-4 text-expired" /> : <span className="size-4 rounded-full border-2 border-line-strong" />}
+                    {c.label}
+                  </li>
+                ))}
+                {error && <li className="mt-2 text-expired">{error}</li>}
+              </ul>
+            )}
+            {!online && <p className="text-sm text-muted">You are offline. Connect to the internet to set up Drive.</p>}
+          </div>
+        )}
+      </Panel>
+    </Section>
+  );
+}
+
+function Step({ n, title, body, done, children }: { n?: number; title: string; body?: string; done?: boolean; children?: ReactNode }) {
+  return (
+    <div className="flex gap-4">
+      {n !== undefined && (
+        <span className={cn('flex size-7 shrink-0 items-center justify-center rounded-full text-[13px] font-semibold tabular', done ? 'bg-covered text-white' : 'bg-ink text-paper')}>
+          {done ? <Check className="size-4" /> : n}
+        </span>
+      )}
+      <div className="min-w-0 flex-1">
+        <div className="font-medium">{title}</div>
+        {body && <p className="mt-0.5 mb-3 text-sm text-muted">{body}</p>}
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function OptionCard({ icon, title, body, onClick, loading, disabled }: { icon: ReactNode; title: string; body: string; onClick: () => void; loading?: boolean; disabled?: boolean }) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled || loading}
+      className="flex items-start gap-3 rounded-xl border border-line-strong bg-surface p-4 text-left transition-colors hover:border-ink/50 disabled:opacity-50"
+    >
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-ink-2">{loading ? <RefreshCw className="size-4 animate-spin" /> : icon}</span>
+      <span>
+        <span className="block text-sm font-medium">{title}</span>
+        <span className="block text-[13px] text-muted">{body}</span>
+      </span>
+    </button>
+  );
+}
+
+/* ---------------- Storage ---------------- */
+
+function StorageSection({ settings }: { settings: AppSettings }) {
+  const products = useProducts() ?? [];
+  const pending = usePendingUploadCount();
+  const pendingBytes = useLiveQuery(async () => (await db.pendingUploads.toArray()).reduce((s, p) => s + p.blob.size, 0)) ?? 0;
+  const [estimate, setEstimate] = useState<{ usage?: number; quota?: number } | null>(null);
+  const [persisted, setPersisted] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const online = useOnline();
+  const docs = products.flatMap((p) => p.documents);
+  const synced = docs.filter((d) => d.syncState === 'synced').length;
+  const missing = docs.filter((d) => d.syncState === 'missing' || d.syncState === 'error').length;
+
+  useEffect(() => {
+    navigator.storage?.estimate?.().then(setEstimate).catch(() => undefined);
+    navigator.storage?.persisted?.().then(setPersisted).catch(() => undefined);
+  }, [products.length, pending]);
+
+  const syncNow = async () => {
+    setBusy(true);
+    await drive(async () => {
+      const up = await syncPendingUploads();
+      if (up.blocked === 'auth') throw new DriveAuthError();
+      if (up.blocked === 'no-folder') throw new Error('Connect a Drive folder first.');
+      const v = await verifyDriveFiles();
+      if (!v.rootOk) toast('Your LifeShelf folder is missing or in the trash. Pick a folder again under Google Drive.', 'error');
+      else toast(`Checked ${v.checked} file${v.checked === 1 ? '' : 's'}${up.uploaded ? `, uploaded ${up.uploaded}` : ''}${v.missing ? `. ${v.missing} missing in Drive` : ''}`);
+    });
+    setBusy(false);
+  };
+
+  const clearAll = async () => {
+    if (!(await confirmErase('Delete everything on this device?', 'Delete all local data'))) return;
+    await signOutAndErase();
+    location.reload();
+  };
+
+  const mb = (n?: number) => (n === undefined ? '…' : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+
+  return (
+    <Section id="storage" title="Sync and storage" description="Purchase details live in this browser. Documents upload to Drive in the background and are checked for changes made in Drive.">
+      <Panel className="divide-y divide-line">
+        <SettingRow
+          title="Drive sync"
+          body={
+            <>
+              {synced} of {docs.length} documents in Drive{pending ? `, ${pending} waiting to upload` : ''}
+              {missing ? <span className="text-expired">, {missing} missing</span> : ''}. Last checked {ago(settings.lastSyncAt).toLowerCase()}.
+            </>
+          }
+          control={<Button size="sm" variant="secondary" icon={<RefreshCw className={cn('size-4', busy && 'animate-spin')} />} onClick={syncNow} disabled={busy || !online || !settings.googleDriveFolderId}>Sync now</Button>}
+        />
+        <SettingRow
+          title="Space used on this device"
+          body={`${mb(estimate?.usage)} used, including ${mb(pendingBytes)} of files waiting to upload. ${products.length} purchases.`}
+          control={<HardDrive className="size-5 text-muted" />}
+        />
+        <SettingRow
+          title="Keep data on this device"
+          body={persisted ? 'On. Your browser will not clear LifeShelf data to free up space.' : 'Ask your browser not to clear LifeShelf data when space runs low.'}
+          control={
+            persisted ? (
+              <span className="flex items-center gap-1.5 text-sm font-medium text-covered"><Check className="size-4" /> On</span>
+            ) : (
+              <Button size="sm" variant="secondary" onClick={async () => {
+                const ok = await navigator.storage?.persist?.();
+                setPersisted(!!ok);
+                toast(ok ? 'Storage protected' : 'Your browser declined. Installing LifeShelf as an app usually allows it.', ok ? 'ok' : 'error');
+              }}>Turn on</Button>
+            )
+          }
+        />
+        <SettingRow
+          title={<span className="text-expired">Delete all local data</span>}
+          body="Erase everything stored in this browser. Drive files are kept."
+          control={<Button size="sm" variant="ghost" className="text-expired" icon={<Trash2 className="size-4" />} onClick={clearAll}>Delete</Button>}
+        />
+      </Panel>
+    </Section>
+  );
+}
+
+/* ---------------- Backup ---------------- */
+
+function BackupSection({ settings }: { settings: AppSettings }) {
+  const online = useOnline();
+  const { hasToken } = useAuth();
+  const backup = useBackupState();
+  const [backups, setBackups] = useState<DriveBackup[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const rootId = settings.googleDriveFolderId;
+  const auto = settings.autoBackup !== false;
+
+  const loadBackups = async () => {
+    if (!rootId) return;
+    const list = await drive(() => listDriveBackups(rootId));
+    if (list) setBackups(list);
+  };
+
+  useEffect(() => {
+    if (rootId && hasToken && online) void listDriveBackups(rootId).then(setBackups).catch(() => undefined);
+  }, [rootId, hasToken, online, backup.lastAt]);
+
+  const backupNow = async () => {
+    setBusy('drive');
+    const f = await drive(() => saveBackupToDrive(rootId!));
+    if (f) {
+      toast('Backed up to Drive');
+      await refreshBackupState();
+      void loadBackups();
+    }
+    setBusy(null);
+  };
+
+  const restore = async (data: BackupFile, source: string) => {
+    const when = data.exportedAt ? ` from ${new Date(data.exportedAt).toLocaleString()}` : '';
+    const local = await localContents();
+    const safetyCopy = !!rootId && hasToken && online && local.total > 0;
+    if (!(await confirm({
+      title: 'Restore this backup?',
+      body: (
+        <>
+          This backup{when} has {describeContents(data.products.length, data.items)}. It replaces what is on this device
+          {data.hasItems ? '' : ', except your medicines and groceries, which it predates and leaves as they are'}.{' '}
+          {safetyCopy
+            ? `What you have now (${local.text}) is backed up to Drive first, so you can switch back.`
+            : local.total > 0
+              ? `What you have now (${local.text}) is not backed up first. Connect Google Drive or download a backup file if you might need it.`
+              : ''}
+        </>
+      ),
+      confirm: 'Restore',
+      danger: !safetyCopy && local.total > 0,
+    }))) return;
+    if (safetyCopy && !(await drive(() => saveBackupToDrive(rootId!)))) return;
+    await restoreBackup(data);
+    markDecided();
+    await refreshBackupState();
+    toast(`Restored ${describeContents(data.products.length, data.items)} from ${source}`);
+    void syncPendingUploads();
+    void loadBackups();
+  };
+
+  const restoreFile = async (file?: File) => {
+    if (!file) return;
+    try {
+      await restore(await parseBackup(file), 'file');
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  };
+
+  const restoreDrive = async (f: DriveBackup) => {
+    setBusy(f.id);
+    const data = await drive(() => fetchDriveBackup(f.id));
+    setBusy(null);
+    if (data) await restore(data, 'Drive');
+  };
+
+  let autoStatus = 'Off. Back up by hand below.';
+  if (auto) {
+    if (!rootId) autoStatus = 'Waiting for Google Drive. Connect it above to start.';
+    else if (!hasToken) autoStatus = backup.unsaved ? 'Paused: recent changes are not backed up yet. Reconnect Google Drive.' : 'Paused until you reconnect Google Drive.';
+    else if (backup.running) autoStatus = 'Backing up now…';
+    else if (backup.lastAt) autoStatus = `On. Last automatic backup ${ago(new Date(backup.lastAt).toISOString()).toLowerCase()}${backup.unsaved ? '; new changes are saved within a minute' : ''}.`;
+    else autoStatus = 'On. Your data is backed up as soon as you add a purchase.';
+  }
+
+  return (
+    <Section id="backup" title="Backup and restore" description="A compressed copy of all purchases, categories, reminders and settings, kept in your Google Drive. Use it to move to a new device or recover from a cleared browser.">
+      <Panel className="divide-y divide-line">
+        <SettingRow
+          title="Automatic backups"
+          body={<span className={cn(auto && rootId && !hasToken && backup.unsaved && 'text-expiring')}>{autoStatus}</span>}
+          control={<Toggle label="Automatic backups" checked={auto} onChange={(v) => updateSettings({ autoBackup: v })} />}
+        />
+        <SettingRow
+          title="Back up now"
+          body={rootId ? `Manual backups are kept until you delete them. Last backup ${ago(settings.lastBackupAt).toLowerCase()}.` : 'Connect Google Drive above to keep backups there.'}
+          control={<Button size="sm" icon={<CloudUpload className="size-4" />} onClick={backupNow} loading={busy === 'drive'} disabled={!rootId || !online}>Back up now</Button>}
+        />
+        <SettingRow
+          title="Backup file"
+          body="Save a copy to this device, or restore from a file. Older JSON exports work too."
+          control={
+            <>
+              <Button size="sm" variant="secondary" icon={<Download className="size-4" />} onClick={async () => downloadBlob(await backupBlob(), backupFileName())}>Download</Button>
+              <Button size="sm" variant="secondary" icon={<Upload className="size-4" />} onClick={() => fileInput.current?.click()}>Restore from file</Button>
+              <input ref={fileInput} type="file" accept=".gz,.json,application/json,application/gzip" hidden onChange={(e) => (void restoreFile(e.target.files?.[0]), (e.target.value = ''))} />
+            </>
+          }
+        />
+        {rootId && (
+          <div className="px-5 py-4">
+            <div className="mb-1 flex items-center justify-between">
+              <div className="text-[15px] font-medium">Restore from Drive</div>
+              <IconButton label="Refresh backups" onClick={loadBackups} disabled={!online}><RefreshCw className="size-4" /></IconButton>
+            </div>
+            <p className="mb-3 text-sm text-muted">Automatic backups keep the latest 10, one a day for a month and one a month for two years.</p>
+            {backups === null ? (
+              <p className="text-sm text-muted">{hasToken ? 'Loading backups…' : 'Reconnect Google Drive to see your backups.'}</p>
+            ) : backups.length === 0 ? (
+              <p className="text-sm text-muted">No backups in Drive yet.</p>
+            ) : (
+              <ul className="-mx-2">
+                {backups.slice(0, 12).map((b) => (
+                  <li key={b.id} className="flex items-center justify-between gap-3 rounded-lg px-2 py-2 hover:bg-surface-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 text-sm">
+                        <span className={cn('rounded-md px-1.5 py-px text-[11px] font-medium', b.kind === 'auto' ? 'bg-covered-soft text-covered' : 'bg-extended-soft text-extended')}>
+                          {b.kind === 'auto' ? 'Automatic' : 'Manual'}
+                        </span>
+                        <span className="tabular">{b.createdTime ? new Date(b.createdTime).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : b.name}</span>
+                      </div>
+                      <div className="mt-0.5 text-xs text-muted">
+                        {Number.isFinite(b.purchases) ? `${b.purchases} purchase${b.purchases === 1 ? '' : 's'}` : b.name}
+                        {b.createdTime ? `, ${ago(b.createdTime).toLowerCase()}` : ''}
+                      </div>
+                    </div>
+                    <Button size="sm" variant="ghost" icon={<RotateCcw className="size-3.5" />} loading={busy === b.id} onClick={() => restoreDrive(b)}>Restore</Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </Panel>
+    </Section>
+  );
+}
+
+/* ---------------- Notifications ---------------- */
+
+const DAY_OPTIONS = [1, 3, 7, 15, 30, 60, 90];
+
+function NotificationsSection({ settings }: { settings: AppSettings }) {
+  const perm = usePermission();
+  const [custom, setCustom] = useState('');
+  const days = settings.defaultReminderDays ?? [];
+  const setDays = (d: number[]) => updateSettings({ defaultReminderDays: [...new Set(d)].sort((a, b) => b - a) });
+
+  const toggleBrowser = async (on: boolean) => {
+    if (on && perm !== 'granted') {
+      const p = await askPermission();
+      if (p !== 'granted') return toast('Notifications are blocked. Allow them for this site in your browser settings.', 'error');
+    }
+    await updateSettings({ browserNotificationsEnabled: on });
+    if (on) void sendTestNotification();
+  };
+
+  return (
+    <Section id="notifications" title="Notifications" description="How and when you are alerted. Each purchase can also have its own warranty reminders.">
+      <Panel className="divide-y divide-line">
+        <SettingRow
+          title="Browser notifications"
+          body={perm === 'denied' ? 'Blocked by your browser. Allow notifications for this site in the address bar.' : perm === 'unsupported' ? 'Not supported in this browser.' : 'Show reminders as notifications on this device.'}
+          control={<Toggle label="Browser notifications" checked={!!settings.browserNotificationsEnabled && perm === 'granted'} onChange={toggleBrowser} disabled={perm === 'unsupported'} />}
+        />
+        <SettingRow
+          title="Expiry alerts for medicines and groceries"
+          body="A notification when something enters its warning window, and again when it expires."
+          control={<Toggle label="Expiry alerts" checked={settings.expiryAlerts !== false} onChange={(v) => updateSettings({ expiryAlerts: v })} />}
+        />
+        <div className="grid gap-4 px-5 py-4 sm:grid-cols-2">
+          <Field label="Warn about medicines" hint="Medicines turn amber this long before expiry.">
+            {(id) => (
+              <Select id={id} value={soonDaysFor(settings, 'medicine')} onChange={(e) => updateSettings({ medicineSoonDays: Number(e.target.value) })}>
+                {[7, 14, 30, 60, 90].map((d) => <option key={d} value={d}>{d} days before</option>)}
+              </Select>
+            )}
+          </Field>
+          <Field label="Warn about groceries" hint="Groceries and household items turn amber this long before expiry.">
+            {(id) => (
+              <Select id={id} value={soonDaysFor(settings, 'grocery')} onChange={(e) => updateSettings({ groceriesSoonDays: Number(e.target.value) })}>
+                {[1, 2, 3, 5, 7, 14, 30].map((d) => <option key={d} value={d}>{d} day{d > 1 ? 's' : ''} before</option>)}
+              </Select>
+            )}
+          </Field>
+        </div>
+        <div className="px-5 py-4">
+          <div className="text-[15px] font-medium">Default warranty reminders for new purchases</div>
+          <p className="mt-0.5 mb-3 text-sm text-muted">Days before the warranty ends.</p>
+          <div className="flex flex-wrap items-center gap-2">
+            {[...new Set([...DAY_OPTIONS, ...days])].sort((a, b) => a - b).map((d) => {
+              const on = days.includes(d);
+              return (
+                <button
+                  key={d}
+                  aria-pressed={on}
+                  onClick={() => setDays(on ? days.filter((x) => x !== d) : [...days, d])}
+                  className={cn('h-9 rounded-full border px-3.5 text-[13.5px] font-medium tabular transition-colors', on ? 'border-ink bg-ink text-paper' : 'border-line-strong text-ink-2 hover:border-ink/40')}
+                >
+                  {d} day{d > 1 ? 's' : ''}
+                </button>
+              );
+            })}
+            <form
+              className="flex items-center gap-1"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const n = parseInt(custom);
+                if (n >= 0 && n <= 3650) setDays([...days, n]);
+                setCustom('');
+              }}
+            >
+              <Input value={custom} onChange={(e) => setCustom(e.target.value.replace(/\D/g, ''))} placeholder="Other" aria-label="Custom days before" className="h-9 w-20 text-sm" />
+              <IconButton label="Add custom day" type="submit"><Plus className="size-4" /></IconButton>
+            </form>
+          </div>
+        </div>
+        <div className="grid gap-4 px-5 py-4 sm:grid-cols-2">
+          <Field label="Reminder time" hint="When default reminders go out.">
+            {(id) => <Input id={id} type="time" value={settings.defaultReminderTime ?? '09:00'} onChange={(e) => updateSettings({ defaultReminderTime: e.target.value })} />}
+          </Field>
+          <Field label="Ending soon means" hint="Purchases inside this window are flagged on Home.">
+            {(id) => (
+              <Select id={id} value={settings.expiringSoonDays ?? 30} onChange={(e) => updateSettings({ expiringSoonDays: Number(e.target.value) })}>
+                {[7, 14, 30, 45, 60, 90].map((d) => <option key={d} value={d}>{d} days or less left</option>)}
+              </Select>
+            )}
+          </Field>
+        </div>
+      </Panel>
+    </Section>
+  );
+}
+
+/* ---------------- Categories ---------------- */
+
+function CategoriesSection() {
+  const categories = useCategories();
+  const products = useProducts() ?? [];
+  const [name, setName] = useState('');
+  const [editing, setEditing] = useState<number | null>(null);
+  const [draft, setDraft] = useState('');
+  const counts = new Map<string, number>();
+  products.forEach((p) => counts.set(p.category, (counts.get(p.category) ?? 0) + 1));
+  const exists = (n: string, except?: number) => categories.some((c) => c.id !== except && c.name.toLowerCase() === n.toLowerCase());
+
+  const add = async () => {
+    const n = name.trim();
+    if (!n) return;
+    if (exists(n)) return toast(`"${n}" already exists`, 'error');
+    await db.categories.add({ name: n, isDefault: false });
+    setName('');
+  };
+
+  const rename = async (id: number, from: string) => {
+    const to = draft.trim();
+    setEditing(null);
+    if (!to || to === from) return;
+    if (exists(to, id)) return toast(`"${to}" already exists`, 'error');
+    await db.transaction('rw', db.categories, db.products, async () => {
+      await db.categories.update(id, { name: to });
+      await db.products.where('category').equals(from).modify({ category: to });
+    });
+    toast(`Renamed to ${to}`);
+  };
+
+  const remove = async (id: number, n: string) => {
+    const used = counts.get(n) ?? 0;
+    if (!(await confirm({
+      title: `Delete ${n}?`,
+      body: used ? `${used} purchase${used > 1 ? 's' : ''} in this category will become uncategorized.` : undefined,
+      confirm: 'Delete category',
+      danger: true,
+    }))) return;
+    await db.transaction('rw', db.categories, db.products, async () => {
+      await db.categories.delete(id);
+      await db.products.where('category').equals(n).modify({ category: '' });
+    });
+  };
+
+  return (
+    <Section id="categories" title="Warranty categories" description="Group purchases your way. Renaming a category updates every purchase in it.">
+      <Panel>
+        <ul className="divide-y divide-line">
+          {categories.map((c) => (
+            <li key={c.id} className="flex items-center gap-3 px-5 py-2.5">
+              {editing === c.id ? (
+                <Input
+                  autoFocus
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onBlur={() => rename(c.id!, c.name)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') e.currentTarget.blur();
+                    if (e.key === 'Escape') setEditing(null);
+                  }}
+                  className="h-9"
+                  aria-label={`Rename ${c.name}`}
+                />
+              ) : (
+                <span className="flex-1 text-[15px]">{c.name}</span>
+              )}
+              <span className="text-sm text-muted tabular">{counts.get(c.name) ?? 0}</span>
+              <IconButton label={`Rename ${c.name}`} onClick={() => (setEditing(c.id!), setDraft(c.name))}><Pencil className="size-4" /></IconButton>
+              <IconButton label={`Delete ${c.name}`} onClick={() => remove(c.id!, c.name)}><Trash2 className="size-4" /></IconButton>
+            </li>
+          ))}
+        </ul>
+        <form className="flex gap-2 border-t border-line p-4" onSubmit={(e) => (e.preventDefault(), void add())}>
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="New category" aria-label="New category name" />
+          <Button type="submit" variant="secondary" className="h-11" icon={<Plus className="size-4" />} disabled={!name.trim()}>Add</Button>
+        </form>
+      </Panel>
+    </Section>
+  );
+}
+
+/* ---------------- Preferences ---------------- */
+
+function PreferencesSection({ settings }: { settings: AppSettings }) {
+  return (
+    <Section id="preferences" title="Preferences">
+      <Panel className="divide-y divide-line">
+        <InstallSettingsRow />
+        <SettingRow
+          title="Appearance"
+          body="Auto follows your device's light or dark setting."
+          control={
+            <div role="radiogroup" aria-label="Appearance" className="flex rounded-xl bg-surface-2 p-1">
+              {(['system', 'light', 'dark'] as const).map((t) => (
+                <button
+                  key={t}
+                  role="radio"
+                  aria-checked={(settings.theme ?? 'system') === t}
+                  onClick={() => updateSettings({ theme: t })}
+                  className={cn('h-8 rounded-lg px-3.5 text-sm font-medium capitalize transition-colors', (settings.theme ?? 'system') === t ? 'bg-surface text-ink shadow-soft' : 'text-muted hover:text-ink')}
+                >
+                  {t === 'system' ? 'Auto' : t}
+                </button>
+              ))}
+            </div>
+          }
+        />
+      </Panel>
+    </Section>
+  );
+}

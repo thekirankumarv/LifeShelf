@@ -1,0 +1,224 @@
+'use client';
+
+import { AnimatePresence, motion } from 'motion/react';
+import { X } from 'lucide-react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Button, IconButton, cn } from '@/components/ui/primitives';
+import { isImage, isPdf, toJpeg } from '@/lib/files';
+
+export function Dialog({
+  open,
+  onClose,
+  title,
+  description,
+  children,
+  footer,
+  size = 'md',
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: ReactNode;
+  description?: ReactNode;
+  children: ReactNode;
+  footer?: ReactNode;
+  size?: 'sm' | 'md' | 'lg' | 'xl';
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const prev = document.activeElement as HTMLElement | null;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    document.addEventListener('keydown', onKey);
+    document.body.style.overflow = 'hidden';
+    requestAnimationFrame(() => panel.current?.focus());
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = '';
+      prev?.focus?.();
+    };
+  }, [open, onClose]);
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <div className="fixed inset-0 z-[80] flex items-end justify-center sm:items-center sm:p-6">
+          <motion.div
+            className="absolute inset-0 bg-[#0b1018]/45 backdrop-blur-[2px]"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={onClose}
+          />
+          <motion.div
+            ref={panel}
+            role="dialog"
+            aria-modal="true"
+            tabIndex={-1}
+            initial={{ opacity: 0, y: 40 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 24 }}
+            transition={{ type: 'spring', damping: 30, stiffness: 380 }}
+            className={cn(
+              'relative flex max-h-[92dvh] w-full flex-col rounded-t-3xl border border-line bg-surface text-ink shadow-float outline-none sm:rounded-3xl',
+              size === 'sm' && 'sm:max-w-md',
+              size === 'md' && 'sm:max-w-lg',
+              size === 'lg' && 'sm:max-w-2xl',
+              size === 'xl' && 'sm:max-w-4xl',
+            )}
+          >
+            <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-line-strong sm:hidden" />
+            <div className="flex items-start justify-between gap-4 px-6 pt-5 pb-2 sm:pt-6">
+              <div className="min-w-0">
+                <h2 className="font-display text-xl font-semibold tracking-tight">{title}</h2>
+                {description && <p className="mt-1 text-sm text-muted">{description}</p>}
+              </div>
+              <IconButton label="Close" onClick={onClose} className="-mt-1 -mr-2">
+                <X className="size-5" />
+              </IconButton>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">{children}</div>
+            {footer && (
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+                {footer}
+              </div>
+            )}
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+/* ---------- confirm ---------- */
+
+type ConfirmOpts = { title: string; body?: ReactNode; confirm?: string; danger?: boolean };
+let confirmState: (ConfirmOpts & { resolve: (v: boolean) => void }) | null = null;
+const confirmListeners = new Set<() => void>();
+const setConfirm = (s: typeof confirmState) => {
+  confirmState = s;
+  confirmListeners.forEach((l) => l());
+};
+
+export const confirm = (opts: ConfirmOpts) => new Promise<boolean>((resolve) => setConfirm({ ...opts, resolve }));
+
+export function ConfirmHost() {
+  const s = useSyncExternalStore(
+    (l) => (confirmListeners.add(l), () => confirmListeners.delete(l)),
+    () => confirmState,
+    () => null,
+  );
+  const done = (v: boolean) => {
+    s?.resolve(v);
+    setConfirm(null);
+  };
+  return (
+    <Dialog
+      open={!!s}
+      onClose={() => done(false)}
+      title={s?.title ?? ''}
+      size="sm"
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => done(false)}>
+            Cancel
+          </Button>
+          <Button variant={s?.danger ? 'danger' : 'primary'} onClick={() => done(true)}>
+            {s?.confirm ?? 'Confirm'}
+          </Button>
+        </>
+      }
+    >
+      {s?.body && <div className="text-[15px] text-ink-2">{s.body}</div>}
+    </Dialog>
+  );
+}
+
+/* ---------- toasts ---------- */
+
+type Toast = { id: number; text: string; tone: 'ok' | 'error' | 'info' };
+let toasts: Toast[] = [];
+const toastListeners = new Set<() => void>();
+let nextId = 1;
+
+export function toast(text: string, tone: Toast['tone'] = 'ok') {
+  if (!text) return;
+  const id = nextId++;
+  toasts = [...toasts, { id, text, tone }];
+  toastListeners.forEach((l) => l());
+  setTimeout(() => {
+    toasts = toasts.filter((t) => t.id !== id);
+    toastListeners.forEach((l) => l());
+  }, tone === 'error' ? 6000 : 3500);
+}
+
+export function Toaster() {
+  const list = useSyncExternalStore(
+    (l) => (toastListeners.add(l), () => toastListeners.delete(l)),
+    () => toasts,
+    () => toasts,
+  );
+  return (
+    <div
+      aria-live="polite"
+      className="pointer-events-none fixed inset-x-0 bottom-24 z-[90] flex flex-col items-center gap-2 px-4 lg:bottom-6"
+    >
+      <AnimatePresence>
+        {list.map((t) => (
+          <motion.div
+            key={t.id}
+            layout
+            initial={{ opacity: 0, y: 12, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.98 }}
+            className={cn(
+              'pointer-events-auto flex max-w-md items-center gap-2.5 rounded-xl px-4 py-2.5 text-sm font-medium shadow-float',
+              t.tone === 'error' ? 'bg-expired text-white' : 'bg-ink text-paper',
+            )}
+          >
+            {t.tone === 'ok' && <span className="size-1.5 rounded-full bg-covered" />}
+            {t.text}
+          </motion.div>
+        ))}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+export type Preview = { url: string | null; kind: 'loading' | 'image' | 'pdf' | 'text' | 'none' };
+
+/**
+ * Displayable preview for a file. Images are re-encoded so formats the browser can decode but not
+ * show in <img> still preview; formats it can't decode at all (HEIC in Chrome) report 'none'.
+ */
+export function usePreview(blob: Blob | null, name = ''): Preview {
+  const [preview, setPreview] = useState<Preview>({ url: null, kind: 'loading' });
+  useEffect(() => {
+    let url: string | null = null;
+    let cancelled = false;
+    const done = (b: Blob | null, kind: Preview['kind']) => {
+      if (cancelled) return;
+      url = b ? URL.createObjectURL(b) : null;
+      setPreview({ url, kind: b ? kind : 'none' });
+    };
+    if (!blob) done(null, 'loading');
+    else if (isImage({ type: blob.type, name })) void toJpeg(blob, 2400, 0.9).then((j) => done(j, 'image'));
+    else if (isPdf({ type: blob.type, name })) done(blob, 'pdf');
+    else if (blob.type.startsWith('text/')) done(blob, 'text');
+    else done(null, 'none');
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [blob, name]);
+  return blob ? preview : { url: null, kind: 'loading' };
+}
+
+/** Click-outside and Escape catcher for popover menus. Sits above the app chrome, below dialogs. */
+export function MenuBackdrop({ onClose }: { onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return <div className="fixed inset-0 z-50" onClick={onClose} />;
+}

@@ -1,0 +1,322 @@
+'use client';
+
+import { format } from 'date-fns';
+import { Camera, Images, PackageOpen, Pill, ShieldCheck, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { db, type Item, type ItemSection } from '@/lib/db';
+import { closeItemDialog, openAddPurchase, openItemDialog, useItemDialog } from '@/lib/hooks';
+import { SECTIONS, STORAGE_PLACES, addItemImages, removeItemImage, saveItem } from '@/lib/items';
+import { itemErrors } from '@/lib/item-rules';
+import { syncPendingUploads } from '@/lib/documents';
+import { IMAGE_ACCEPT, fileProblem, withMime } from '@/lib/files';
+import { Dialog, toast, usePreview } from '@/components/ui/overlay';
+import { Button, Field, IconButton, Input, Select, Textarea, cn } from '@/components/ui/primitives';
+
+interface ItemDraft {
+  name: string;
+  brand: string;
+  category: string;
+  purchaseDate: string;
+  manufactureDate: string;
+  expiryDate: string;
+  quantity: string;
+  unit: string;
+  strength: string;
+  batchNumber: string;
+  prescribedFor: string;
+  dosage: string;
+  storage: string;
+  notes: string;
+}
+
+const today = () => format(new Date(), 'yyyy-MM-dd');
+
+const emptyDraft = (section: ItemSection): ItemDraft => ({
+  name: '',
+  brand: '',
+  category: '',
+  purchaseDate: today(),
+  manufactureDate: '',
+  expiryDate: '',
+  quantity: '1',
+  unit: SECTIONS[section].units[0],
+  strength: '',
+  batchNumber: '',
+  prescribedFor: '',
+  dosage: '',
+  storage: section === 'grocery' ? 'Pantry' : '',
+  notes: '',
+});
+
+const fromItem = (i: Item): ItemDraft => ({
+  name: i.name,
+  brand: i.brand ?? '',
+  category: i.category ?? '',
+  purchaseDate: i.purchaseDate ?? '',
+  manufactureDate: i.manufactureDate ?? '',
+  expiryDate: i.expiryDate,
+  quantity: String(i.quantity),
+  unit: i.unit ?? '',
+  strength: i.strength ?? '',
+  batchNumber: i.batchNumber ?? '',
+  prescribedFor: i.prescribedFor ?? '',
+  dosage: i.dosage ?? '',
+  storage: i.storage ?? '',
+  notes: i.notes ?? '',
+});
+
+const opt = (s: string) => s.trim() || undefined;
+
+/** Add/edit for medicines and groceries, plus the "what are you adding?" chooser. Mounted once in Providers. */
+export default function ItemDialog() {
+  const state = useItemDialog();
+  if (!state) return null;
+  if (!state.section) return <AddChooser />;
+  return <ItemEditor key={`${state.section}-${state.editId ?? 'new'}`} section={state.section} editId={state.editId} />;
+}
+
+function AddChooser() {
+  const choose = (target: 'warranty' | ItemSection) => {
+    if (target === 'warranty') {
+      closeItemDialog();
+      return openAddPurchase();
+    }
+    openItemDialog(target);
+  };
+  const options: { key: 'warranty' | ItemSection; icon: ReactNode; title: string; body: string; tone: string }[] = [
+    { key: 'warranty', icon: <ShieldCheck className="size-5" />, title: 'Purchase with warranty', body: 'Appliances, electronics, vehicles. Scan the bill to fill it in.', tone: 'bg-extended-soft text-extended' },
+    { key: 'medicine', icon: <Pill className="size-5" />, title: 'Medicine', body: 'Tablets, syrups, ointments. Get told before they expire.', tone: 'bg-claimed-soft text-claimed' },
+    { key: 'grocery', icon: <PackageOpen className="size-5" />, title: 'Grocery or household item', body: 'Food, supplies, cleaning products. Use them while they are good.', tone: 'bg-covered-soft text-covered' },
+  ];
+  return (
+    <Dialog open onClose={closeItemDialog} title="What are you adding?" size="md">
+      <div className="flex flex-col gap-2 pb-2">
+        {options.map((o) => (
+          <button
+            key={o.key}
+            onClick={() => choose(o.key)}
+            className="flex items-center gap-4 rounded-2xl border border-line bg-surface p-4 text-left transition-colors hover:border-line-strong hover:bg-surface-2"
+          >
+            <span className={cn('flex size-11 shrink-0 items-center justify-center rounded-xl', o.tone)}>{o.icon}</span>
+            <span>
+              <span className="block font-medium">{o.title}</span>
+              <span className="block text-sm text-muted">{o.body}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </Dialog>
+  );
+}
+
+function ItemEditor({ section, editId }: { section: ItemSection; editId?: number }) {
+  const cfg = SECTIONS[section];
+  const [draft, setDraft] = useState<ItemDraft>(() => emptyDraft(section));
+  const [existing, setExisting] = useState<Item | null>(null);
+  const [staged, setStaged] = useState<File[]>([]);
+  const [showErrors, setShowErrors] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const gallery = useRef<HTMLInputElement>(null);
+  const camera = useRef<HTMLInputElement>(null);
+  const pathname = usePathname();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (!editId) return;
+    void db.items.get(editId).then((i) => {
+      if (!i) return;
+      setExisting(i);
+      setDraft(fromItem(i));
+    });
+  }, [editId]);
+
+  const set = <K extends keyof ItemDraft>(k: K, v: ItemDraft[K]) => setDraft((d) => ({ ...d, [k]: v }));
+  const errors = showErrors
+    ? itemErrors({ ...draft, quantity: Number(draft.quantity), purchaseDate: draft.purchaseDate || undefined, manufactureDate: draft.manufactureDate || undefined })
+    : {};
+  const err = (k: string) => (errors[k] ? <span className="text-expired">{errors[k]}</span> : undefined);
+
+  const addFiles = (list: FileList | null) => {
+    const files = [...(list ?? [])].map(withMime);
+    const bad = files.map((f) => fileProblem(f, 'bill')).find(Boolean);
+    if (bad) toast(bad, 'error');
+    setStaged((s) => [...s, ...files.filter((f) => !fileProblem(f, 'bill') && f.type !== 'application/pdf')].slice(0, 10));
+  };
+
+  const save = async () => {
+    const quantity = Number(draft.quantity);
+    const problems = itemErrors({ ...draft, quantity, purchaseDate: draft.purchaseDate || undefined, manufactureDate: draft.manufactureDate || undefined });
+    if (Object.keys(problems).length) return setShowErrors(true);
+    setSaving(true);
+    try {
+      const fields = {
+        section,
+        name: draft.name.trim(),
+        brand: opt(draft.brand),
+        category: opt(draft.category),
+        purchaseDate: opt(draft.purchaseDate),
+        manufactureDate: opt(draft.manufactureDate),
+        expiryDate: draft.expiryDate,
+        quantity,
+        unit: opt(draft.unit),
+        strength: section === 'medicine' ? opt(draft.strength) : undefined,
+        batchNumber: section === 'medicine' ? opt(draft.batchNumber) : undefined,
+        prescribedFor: section === 'medicine' ? opt(draft.prescribedFor) : undefined,
+        dosage: section === 'medicine' ? opt(draft.dosage) : undefined,
+        storage: section === 'grocery' ? opt(draft.storage) : undefined,
+        notes: opt(draft.notes),
+      };
+      const id = await saveItem(fields, editId);
+      if (staged.length) await addItemImages(id, staged);
+      void syncPendingUploads();
+      void navigator.storage?.persist?.().catch(() => undefined);
+      toast(editId ? 'Changes saved' : `${draft.name.trim()} added`);
+      closeItemDialog();
+      if (!editId && !pathname.startsWith(cfg.path)) router.push(cfg.path);
+    } catch (e) {
+      toast(`Could not save: ${(e as Error).message}`, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const isMed = section === 'medicine';
+
+  return (
+    <Dialog
+      open
+      onClose={closeItemDialog}
+      size="lg"
+      title={editId ? `Edit ${existing?.name ?? cfg.noun}` : isMed ? 'Add medicine' : 'Add grocery or household item'}
+      description={editId ? undefined : isMed ? 'You will be told before it expires, and when it does.' : 'Track it so it gets used before it goes off.'}
+      footer={
+        <>
+          <Button variant="ghost" onClick={closeItemDialog}>Cancel</Button>
+          <Button onClick={save} loading={saving}>{editId ? 'Save changes' : isMed ? 'Save medicine' : 'Save item'}</Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-7">
+        <Group title={isMed ? 'Medicine' : 'Item'}>
+          <Field label="Name" hint={err('name')}>
+            {(id) => <Input id={id} autoFocus value={draft.name} onChange={(e) => set('name', e.target.value)} placeholder={isMed ? 'e.g. Paracetamol' : 'e.g. Basmati rice'} aria-invalid={!!errors.name} />}
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={isMed ? 'Manufacturer' : 'Brand'}>
+              {(id) => <Input id={id} value={draft.brand} onChange={(e) => set('brand', e.target.value)} />}
+            </Field>
+            <Field label={cfg.categoryLabel}>
+              {(id) => (
+                <Select id={id} value={draft.category} onChange={(e) => set('category', e.target.value)}>
+                  <option value="">Not set</option>
+                  {cfg.categories.map((c) => <option key={c}>{c}</option>)}
+                </Select>
+              )}
+            </Field>
+          </div>
+          {isMed ? (
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Strength">{(id) => <Input id={id} value={draft.strength} onChange={(e) => set('strength', e.target.value)} placeholder="e.g. 500 mg" />}</Field>
+              <Field label="Batch number">{(id) => <Input id={id} value={draft.batchNumber} onChange={(e) => set('batchNumber', e.target.value)} />}</Field>
+            </div>
+          ) : (
+            <Field label="Kept in">
+              {(id) => (
+                <Select id={id} value={draft.storage} onChange={(e) => set('storage', e.target.value)}>
+                  {STORAGE_PLACES.map((p) => <option key={p}>{p}</option>)}
+                </Select>
+              )}
+            </Field>
+          )}
+        </Group>
+
+        <Group title="Quantity">
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="How many" hint={err('quantity')}>
+              {(id) => <Input id={id} inputMode="decimal" value={draft.quantity} onChange={(e) => set('quantity', e.target.value.replace(/[^\d.]/g, ''))} className="tabular" aria-invalid={!!errors.quantity} />}
+            </Field>
+            <Field label="Unit">
+              {(id) => (
+                <Select id={id} value={draft.unit} onChange={(e) => set('unit', e.target.value)}>
+                  {[...new Set([draft.unit, ...cfg.units])].filter(Boolean).map((u) => <option key={u}>{u}</option>)}
+                </Select>
+              )}
+            </Field>
+          </div>
+        </Group>
+
+        <Group title="Dates">
+          <Field label="Expiry date" hint={err('expiryDate') ?? 'Printed as EXP or Use by on the pack.'}>
+            {(id) => <Input id={id} type="date" value={draft.expiryDate} onChange={(e) => set('expiryDate', e.target.value)} aria-invalid={!!errors.expiryDate} />}
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Manufactured" hint={err('manufactureDate')}>
+              {(id) => <Input id={id} type="date" value={draft.manufactureDate} max={today()} onChange={(e) => set('manufactureDate', e.target.value)} aria-invalid={!!errors.manufactureDate} />}
+            </Field>
+            <Field label="Bought" hint={err('purchaseDate')}>
+              {(id) => <Input id={id} type="date" value={draft.purchaseDate} max={today()} onChange={(e) => set('purchaseDate', e.target.value)} aria-invalid={!!errors.purchaseDate} />}
+            </Field>
+          </div>
+        </Group>
+
+        <Group title="Photos">
+          <div className="flex flex-wrap gap-2">
+            {existing?.images.map((img) => (
+              <Thumb key={img.id} src={img.thumb} label={img.name} onRemove={async () => {
+                await removeItemImage(existing.id!, img);
+                setExisting((e) => (e ? { ...e, images: e.images.filter((x) => x.id !== img.id) } : e));
+              }} />
+            ))}
+            {staged.map((f, i) => (
+              <StagedThumb key={`${f.name}-${i}`} file={f} onRemove={() => setStaged((s) => s.filter((_, j) => j !== i))} />
+            ))}
+            <button onClick={() => gallery.current?.click()} className="flex size-20 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line-strong text-xs text-muted hover:border-ink/40 hover:text-ink">
+              <Images className="size-5" /> Gallery
+            </button>
+            <button onClick={() => camera.current?.click()} className="flex size-20 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line-strong text-xs text-muted hover:border-ink/40 hover:text-ink sm:hidden">
+              <Camera className="size-5" /> Camera
+            </button>
+          </div>
+          <p className="text-xs text-muted">Optional. A photo of the pack or label helps you find it later. Photos are saved to your Google Drive.</p>
+          <input ref={gallery} type="file" accept={IMAGE_ACCEPT} multiple hidden onChange={(e) => (addFiles(e.target.files), (e.target.value = ''))} />
+          <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => (addFiles(e.target.files), (e.target.value = ''))} />
+        </Group>
+
+        {isMed && (
+          <Group title="Usage">
+            <Field label="Prescribed for">{(id) => <Input id={id} value={draft.prescribedFor} onChange={(e) => set('prescribedFor', e.target.value)} placeholder="Who or what it is for" />}</Field>
+            <Field label="Dosage">{(id) => <Input id={id} value={draft.dosage} onChange={(e) => set('dosage', e.target.value)} placeholder="e.g. 1 tablet after dinner" />}</Field>
+          </Group>
+        )}
+
+        <Field label="Notes">{(id) => <Textarea id={id} value={draft.notes} onChange={(e) => set('notes', e.target.value)} className="min-h-20" />}</Field>
+      </div>
+    </Dialog>
+  );
+}
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <fieldset className="flex flex-col gap-4">
+      <legend className="mb-4 font-display text-[15px] font-semibold">{title}</legend>
+      {children}
+    </fieldset>
+  );
+}
+
+function Thumb({ src, label, onRemove }: { src?: string; label: string; onRemove: () => void }) {
+  return (
+    <div className="group relative size-20 overflow-hidden rounded-xl border border-line bg-surface-2">
+      {src ? <img src={src} alt={label} className="size-full object-cover" /> : <div className="flex size-full items-center justify-center p-1 text-center text-[10px] text-muted">{label}</div>}
+      <IconButton label={`Remove ${label}`} onClick={onRemove} className="absolute top-1 right-1 size-6 rounded-full bg-ink/70 text-paper hover:bg-ink hover:text-paper">
+        <X className="size-3.5" />
+      </IconButton>
+    </div>
+  );
+}
+
+function StagedThumb({ file, onRemove }: { file: File; onRemove: () => void }) {
+  const preview = usePreview(file, file.name);
+  return <Thumb src={preview.kind === 'image' ? preview.url ?? undefined : undefined} label={file.name} onRemove={onRemove} />;
+}

@@ -1,0 +1,140 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  --paper: #f5f6f8;
+  --surface: #ffffff;
+  --surface-2: #eef0f3;
+  --ink: #18202e;
+  --ink-2: #3a4354;
+  --muted: #687083;
+  --line: #e2e5ea;
+  --line-strong: #cfd4dc;
+  --focus: #3d63dd;
+
+  --covered: #0f8a6a;
+  --covered-soft: #e3f3ee;
+  --expiring: #b97508;
+  --expiring-soft: #fbf0dc;
+  --expired: #c63c39;
+  --expired-soft: #fbe7e6;
+  --claimed: #5b4bd1;
+  --claimed-soft: #ece9fb;
+  --extended: #1f7ab8;
+  --extended-soft: #e2eff8;
+
+  --shadow-sm: 0 1px 2px rgb(24 32 46 / 0.06);
+  --shadow-lg: 0 20px 48px -12px rgb(24 32 46 / 0.22), 0 2px 6px rgb(24 32 46 / 0.06);
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --paper: #0e131b;
+  --surface: #151b25;
+  --surface-2: #1c2330;
+  --ink: #e8ebf1;
+  --ink-2: #c1c7d2;
+  --muted: #8b93a4;
+  --line: #252d3b;
+  --line-strong: #323c4d;
+  --focus: #7d9bff;
+
+  --covered: #3cc49c;
+  --covered-soft: #12302a;
+  --expiring: #e7a83a;
+  --expiring-soft: #33280f;
+  --expired: #f0716d;
+  --expired-soft: #3a1a1b;
+  --claimed: #9d90ff;
+  --claimed-soft: #262145;
+  --extended: #5fb2ec;
+  --extended-soft: #142c3d;
+
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-lg: 0 24px 56px -12px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.04);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-focus: var(--focus);
+  --color-covered: var(--covered);
+  --color-covered-soft: var(--covered-soft);
+  --color-expiring: var(--expiring);
+  --color-expiring-soft: var(--expiring-soft);
+  --color-expired: var(--expired);
+  --color-expired-soft: var(--expired-soft);
+  --color-claimed: var(--claimed);
+  --color-claimed-soft: var(--claimed-soft);
+  --color-extended: var(--extended);
+  --color-extended-soft: var(--extended-soft);
+  --font-sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-bricolage), var(--font-geist), sans-serif;
+  --shadow-soft: var(--shadow-sm);
+  --shadow-float: var(--shadow-lg);
+}
+
+html {
+  background: var(--paper);
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-feature-settings: "ss01", "cv11";
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator,
+input[type="time"]::-webkit-calendar-picker-indicator {
+  opacity: 0.55;
+  cursor: pointer;
+}
+[data-theme="dark"] input[type="date"]::-webkit-calendar-picker-indicator,
+[data-theme="dark"] input[type="time"]::-webkit-calendar-picker-indicator {
+  filter: invert(1);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Lifeline hatch for time already used. */
+.hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, currentColor 22%, transparent) 0 2px,
+    transparent 2px 6px
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
