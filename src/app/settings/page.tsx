@@ -1,6 +1,7 @@
 'use client';
 
 import { formatDistanceToNow, parseISO } from 'date-fns';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   Check,
@@ -121,6 +122,11 @@ export default function SettingsPage() {
           <Section id="help" title="Setup guides" description="Step by step help for each part of LifeShelf.">
             <SettingsGuides />
           </Section>
+          <p className="text-sm text-muted">
+            <Link href="/privacy" className="underline underline-offset-2 hover:text-ink">Privacy policy</Link>
+            <span className="mx-2">·</span>
+            <Link href="/terms" className="underline underline-offset-2 hover:text-ink">Terms of service</Link>
+          </p>
         </div>
       </div>
     </div>
