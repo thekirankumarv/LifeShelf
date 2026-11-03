@@ -2,6 +2,8 @@
 
 Keep track of what you own and when it runs out. LifeShelf brings warranties, medicines and groceries into one place, tells you before anything expires, and keeps your data in your own browser and Google Drive.
 
+**Live demo:** [lifeshelf-app.vercel.app](https://lifeshelf-app.vercel.app)
+
 ![LifeShelf home](docs/screenshots/01-home.png)
 
 ## Features
