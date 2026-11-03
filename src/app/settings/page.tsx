@@ -670,7 +670,11 @@ function NotificationsSection({ settings }: { settings: AppSettings }) {
   const perm = usePermission();
   const [custom, setCustom] = useState('');
   const days = settings.defaultReminderDays ?? [];
-  const setDays = (d: number[]) => updateSettings({ defaultReminderDays: [...new Set(d)].sort((a, b) => b - a) });
+  const setDays = (next: (cur: number[]) => number[]) =>
+    db.transaction('rw', db.settings, async () => {
+      const cur = (await db.settings.get(1))?.defaultReminderDays ?? [];
+      await updateSettings({ defaultReminderDays: [...new Set(next(cur))].sort((a, b) => b - a) });
+    });
 
   const toggleBrowser = async (on: boolean) => {
     if (on && perm !== 'granted') {
@@ -720,7 +724,7 @@ function NotificationsSection({ settings }: { settings: AppSettings }) {
                 <button
                   key={d}
                   aria-pressed={on}
-                  onClick={() => setDays(on ? days.filter((x) => x !== d) : [...days, d])}
+                  onClick={() => setDays((cur) => (cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d]))}
                   className={cn('h-9 rounded-full border px-3.5 text-[13.5px] font-medium tabular transition-colors', on ? 'border-ink bg-ink text-paper' : 'border-line-strong text-ink-2 hover:border-ink/40')}
                 >
                   {d} day{d > 1 ? 's' : ''}
@@ -732,7 +736,7 @@ function NotificationsSection({ settings }: { settings: AppSettings }) {
               onSubmit={(e) => {
                 e.preventDefault();
                 const n = parseInt(custom);
-                if (n >= 0 && n <= 3650) setDays([...days, n]);
+                if (n >= 0 && n <= 3650) setDays((cur) => [...cur, n]);
                 setCustom('');
               }}
             >

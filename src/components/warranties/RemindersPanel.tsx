@@ -113,6 +113,9 @@ function ReminderForm({ initial, onSave, onCancel }: { initial: Reminder; onSave
   const [r, setR] = useState(initial);
   const [mode, setMode] = useState<'before' | 'date'>(initial.date ? 'date' : 'before');
   const [repeat, setRepeat] = useState(!!initial.repeatEveryDays);
+  const [daysText, setDaysText] = useState(String(initial.daysBefore));
+  const [everyText, setEveryText] = useState(String(initial.repeatEveryDays ?? 7));
+  const digits = (v: string) => v.replace(/\D/g, '').slice(0, 4);
 
   return (
     <form
@@ -121,8 +124,9 @@ function ReminderForm({ initial, onSave, onCancel }: { initial: Reminder; onSave
         e.preventDefault();
         onSave({
           ...r,
+          daysBefore: Math.min(3650, parseInt(daysText) || 0),
           date: mode === 'date' ? r.date : undefined,
-          repeatEveryDays: repeat ? Math.max(1, r.repeatEveryDays || 7) : undefined,
+          repeatEveryDays: repeat ? Math.min(365, Math.max(1, parseInt(everyText) || 7)) : undefined,
         });
       }}
     >
@@ -135,14 +139,14 @@ function ReminderForm({ initial, onSave, onCancel }: { initial: Reminder; onSave
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap gap-2">
             {PRESET_DAYS.map((d) => (
-              <Chip key={d} active={r.daysBefore === d} onClick={() => setR({ ...r, daysBefore: d })}>
+              <Chip key={d} active={daysText === String(d)} onClick={() => setDaysText(String(d))}>
                 {d} day{d > 1 ? 's' : ''}
               </Chip>
             ))}
           </div>
           <Field label="Days before expiry">
             {(id) => (
-              <Input id={id} type="number" min={0} max={3650} value={r.daysBefore} onChange={(e) => setR({ ...r, daysBefore: Math.max(0, parseInt(e.target.value) || 0) })} className="max-w-32 tabular" />
+              <Input id={id} inputMode="numeric" required value={daysText} onChange={(e) => setDaysText(digits(e.target.value))} className="max-w-32 tabular" />
             )}
           </Field>
         </div>
@@ -163,7 +167,7 @@ function ReminderForm({ initial, onSave, onCancel }: { initial: Reminder; onSave
         {repeat && (
           <div className="mt-3 flex items-center gap-2 text-sm">
             Every
-            <Input type="number" min={1} max={365} aria-label="Repeat every N days" value={r.repeatEveryDays ?? 7} onChange={(e) => setR({ ...r, repeatEveryDays: parseInt(e.target.value) || 1 })} className="h-9 w-20 tabular" />
+            <Input inputMode="numeric" required aria-label="Repeat every N days" value={everyText} onChange={(e) => setEveryText(digits(e.target.value))} className="h-9 w-20 tabular" />
             days
           </div>
         )}
