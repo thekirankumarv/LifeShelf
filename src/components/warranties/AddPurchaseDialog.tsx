@@ -6,9 +6,9 @@ import { useEffect, useRef, useState } from 'react';
 import { db, getSettings, uid, type Product } from '@/lib/db';
 import { closeAddPurchase, useAddPurchase } from '@/lib/hooks';
 import { scanBill, type ScanResult } from '@/lib/scan';
+import { useGeminiKey } from '@/lib/gemini';
 import { attachDocuments, tryCreateProductFolder } from '@/lib/documents';
 import { findDuplicate } from '@/lib/warranty';
-import { googleSignIn, useAuth } from '@/lib/google/auth';
 import { BILL_ACCEPT, IMAGE_ACCEPT, fileProblem, withMime } from '@/lib/files';
 import { Dialog, confirm, toast, usePreview } from '@/components/ui/overlay';
 import PurchaseForm, { draftErrors, draftToProduct, emptyDraft, type PurchaseDraft } from '@/components/warranties/PurchaseForm';
@@ -20,7 +20,7 @@ export default function AddPurchaseDialog() {
   const state = useAddPurchase();
   const open = !!state;
   const router = useRouter();
-  const { user } = useAuth();
+  const geminiKey = useGeminiKey();
   const [step, setStep] = useState<Step>('choose');
   const [draft, setDraft] = useState<PurchaseDraft>(emptyDraft());
   const [scanned, setScanned] = useState<Set<keyof PurchaseDraft>>(new Set());
@@ -137,12 +137,9 @@ export default function AddPurchaseDialog() {
     }
   };
 
-  const signInToScan = async () => {
-    try {
-      await googleSignIn();
-    } catch (e) {
-      toast((e as Error).message, 'error');
-    }
+  const setUpScanning = () => {
+    closeAddPurchase();
+    router.push('/settings#scanning');
   };
 
   return (
@@ -209,9 +206,9 @@ export default function AddPurchaseDialog() {
               </Button>
             </div>
             <p className="mt-4 text-xs text-muted">JPG, PNG, HEIC, WEBP, GIF or PDF, up to 50 MB.</p>
-            {!user && (
+            {!geminiKey && (
               <p className="mt-3 text-xs text-muted">
-                <button onClick={signInToScan} className="font-medium text-ink underline underline-offset-2">Sign in with Google</button> to have details read automatically. Without it, the bill is still attached.
+                <button onClick={setUpScanning} className="font-medium text-ink underline underline-offset-2">Add your free Gemini key</button> to have details read automatically. Without it, the bill is still attached.
               </p>
             )}
           </div>

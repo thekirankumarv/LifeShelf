@@ -46,7 +46,7 @@ function readJson<T>(storage: Storage, key: string): T | null {
 }
 
 function readToken(): string | null {
-  const t = readJson<{ token: string; exp: number }>(sessionStorage, TOKEN_KEY);
+  const t = readJson<{ token: string; exp: number }>(localStorage, TOKEN_KEY);
   return t && Date.now() < t.exp ? t.token : null;
 }
 
@@ -131,7 +131,7 @@ async function fetchProfile(token: string): Promise<Profile> {
 }
 
 function commit({ profile, token, expiresIn }: Pending) {
-  sessionStorage.setItem(TOKEN_KEY, JSON.stringify({ token, exp: Date.now() + expiresIn * 1000 - EXPIRY_MARGIN_MS }));
+  localStorage.setItem(TOKEN_KEY, JSON.stringify({ token, exp: Date.now() + expiresIn * 1000 - EXPIRY_MARGIN_MS }));
   localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
   emit({ user: profile, hasToken: true, mismatch: null });
 }
@@ -193,13 +193,13 @@ export function getAccessToken(): string | null {
 }
 
 export function invalidateAccessToken() {
-  sessionStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(TOKEN_KEY);
   emit({ hasToken: false });
 }
 
 /** Forgets this session's token. Google access isn't revoked, so LifeShelf keeps access to its own Drive files. */
 export function logout() {
-  sessionStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(PROFILE_KEY);
   emit({ user: null, hasToken: false, mismatch: null });
 }

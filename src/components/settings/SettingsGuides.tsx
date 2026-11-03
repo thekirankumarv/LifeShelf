@@ -15,6 +15,15 @@ const GUIDES: { title: string; steps: ReactNode[] }[] = [
     ],
   },
   {
+    title: 'Turn on bill scanning',
+    steps: [
+      'Open Google AI Studio (aistudio.google.com/apikey) and sign in with any Google account. It is free.',
+      'Select Create API key and copy the key. It starts with “AQ.”.',
+      'In Settings, Bill scanning, paste the key and select Check and save. LifeShelf checks it with Google before saving.',
+      'Now Scan a bill reads the product, date, price, seller and warranty for you to check. The free tier covers far more scans than a household needs, and the key stays on this device only.',
+    ],
+  },
+  {
     title: 'Track medicines and groceries',
     steps: [
       'Open Medicines or Groceries & Household and select Add. Enter the name, expiry date and quantity. Manufacturing and purchase dates, and a photo of the pack, are optional.',

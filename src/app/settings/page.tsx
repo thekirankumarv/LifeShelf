@@ -4,6 +4,7 @@ import { formatDistanceToNow, parseISO } from 'date-fns';
 import { useRouter } from 'next/navigation';
 import {
   Check,
+  KeyRound,
   CloudUpload,
   Download,
   ExternalLink,
@@ -20,7 +21,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, updateSettings, type AppSettings } from '@/lib/db';
 import { googleSignIn, logout, signOutAndErase, useAuth } from '@/lib/google/auth';
@@ -31,6 +32,7 @@ import { pickDriveFolder, pickerAvailable } from '@/lib/google/picker';
 import { soonDaysFor } from '@/lib/items';
 import { syncPendingUploads, verifyDriveFiles } from '@/lib/documents';
 import { backupBlob, backupFileName, describeContents, downloadBlob, localContents, fetchDriveBackup, listDriveBackups, parseBackup, restoreBackup, saveBackupToDrive, type BackupFile, type DriveBackup } from '@/lib/backup/backup';
+import { GeminiError, KEY_URL, keyProblem, maskKey, saveGeminiKey, useGeminiKey, verifyKey } from '@/lib/gemini';
 import { askPermission, sendTestNotification, usePermission } from '@/lib/notify';
 import { useCategories, useOnline, usePendingUploadCount, useProducts, useSettings } from '@/lib/hooks';
 import SettingsGuides from '@/components/settings/SettingsGuides';
@@ -43,6 +45,7 @@ const SECTIONS = [
   ['drive', 'Google Drive'],
   ['storage', 'Sync and storage'],
   ['backup', 'Backup and restore'],
+  ['scanning', 'Bill scanning'],
   ['notifications', 'Notifications'],
   ['categories', 'Warranty categories'],
   ['preferences', 'Preferences'],
@@ -111,6 +114,7 @@ export default function SettingsPage() {
           <DriveSection settings={settings} />
           <StorageSection settings={settings} />
           <BackupSection settings={settings} />
+          <ScanningSection />
           <NotificationsSection settings={settings} />
           <CategoriesSection />
           <PreferencesSection settings={settings} />
@@ -188,7 +192,7 @@ function AccountSection() {
     router.push('/');
   };
   return (
-    <Section id="account" title="Account" description="Sign in to keep documents and backups in your Google Drive and to scan bills. Everything else works without an account.">
+    <Section id="account" title="Account" description="Sign in to keep documents and backups in your Google Drive. Everything else works without an account.">
       <Panel className="divide-y divide-line">
         {!ready ? (
           <div className="h-[76px]" />
@@ -657,6 +661,114 @@ function BackupSection({ settings }: { settings: AppSettings }) {
             )}
           </div>
         )}
+      </Panel>
+    </Section>
+  );
+}
+
+/* ---------------- Bill scanning ---------------- */
+
+function ScanningSection() {
+  const saved = useGeminiKey();
+  const [editing, setEditing] = useState(false);
+  const [input, setInput] = useState('');
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const showForm = !saved || editing;
+
+  const store = (key: string) => {
+    saveGeminiKey(key);
+    setInput('');
+    setEditing(false);
+    toast('Bill scanning is on');
+  };
+
+  const check = async (e: FormEvent) => {
+    e.preventDefault();
+    const key = input.trim();
+    const problem = keyProblem(key);
+    if (problem) return setError(problem);
+    setBusy(true);
+    setError(undefined);
+    try {
+      await verifyKey(key);
+      store(key);
+    } catch (err) {
+      if (err instanceof GeminiError && (err.kind === 'network' || err.kind === 'quota')) {
+        if (await confirm({ title: `${err.title}: key not checked`, body: `${err.message} Save the key anyway?`, confirm: 'Save key' })) store(key);
+      } else setError(err instanceof GeminiError ? `${err.title}. ${err.message}` : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const test = async () => {
+    setBusy(true);
+    try {
+      await verifyKey(saved!);
+      toast('Google accepted your Gemini API key');
+    } catch (err) {
+      toast(err instanceof GeminiError ? `${err.title}. ${err.message}` : String(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!(await confirm({ title: 'Remove your Gemini API key?', body: 'Bill scanning stops until you add a key again.', confirm: 'Remove key', danger: true }))) return;
+    saveGeminiKey(null);
+  };
+
+  return (
+    <Section id="scanning" title="Bill scanning" description="Reads the product, price, date and warranty from a bill photo or PDF, using Google Gemini with your own free API key.">
+      <Panel className="divide-y divide-line">
+        {!showForm ? (
+          <SettingRow
+            title={<span className="flex items-center gap-2"><Check className="size-4 text-covered" /> Gemini API key saved</span>}
+            body={<span className="font-mono text-xs">{maskKey(saved!)}</span>}
+            control={
+              <>
+                <Button variant="secondary" size="sm" loading={busy} onClick={test}>Test key</Button>
+                <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>Replace</Button>
+                <Button variant="ghost" size="sm" icon={<Trash2 className="size-4" />} onClick={remove}>Remove</Button>
+              </>
+            }
+          />
+        ) : (
+          <form className="flex flex-col gap-4 px-5 py-4" onSubmit={check}>
+            <div>
+              <div className="text-[15px] font-medium">1. Get a free key</div>
+              <p className="mt-0.5 mb-2 text-sm text-muted">Sign in to Google AI Studio, select “Create API key”, then copy it.</p>
+              <a href={KEY_URL} target="_blank" rel="noopener noreferrer" className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line-strong px-3.5 text-[13.5px] font-medium hover:border-ink/40">
+                Open Google AI Studio <ExternalLink className="size-3.5" />
+              </a>
+            </div>
+            <Field label="2. Paste it here" hint={error && <span className="text-expired">{error}</span>}>
+              {(id) => (
+                <Input
+                  id={id}
+                  value={input}
+                  onChange={(e) => (setInput(e.target.value), setError(undefined))}
+                  placeholder="AQ.…"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  className="font-mono text-sm"
+                  aria-invalid={!!error}
+                />
+              )}
+            </Field>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" loading={busy} disabled={!input.trim()} icon={<KeyRound className="size-4" />}>Check and save</Button>
+              {saved && <Button type="button" variant="ghost" onClick={() => (setEditing(false), setInput(''), setError(undefined))}>Cancel</Button>}
+            </div>
+          </form>
+        )}
+        <p className="px-5 py-4 text-sm text-muted">
+          The key stays in this browser only. It isn’t sent to LifeShelf or included in backups, and it’s removed when you sign out and remove your data.
+          Bills go straight from your device to Google. On Gemini’s free tier, Google may use them to improve its products.
+        </p>
       </Panel>
     </Section>
   );

@@ -79,13 +79,34 @@ function remember(hash: string) {
 
 let running = false;
 
+// Building a backup reads every record and photo, so it is only rebuilt after local data changes.
+let dirty = true;
+let cached: { data: BackupFile; hash: string } | null = null;
+let watching = false;
+function watchChanges() {
+  if (watching || typeof window === 'undefined') return;
+  watching = true;
+  const touch = () => {
+    dirty = true;
+  };
+  for (const table of [db.products, db.items, db.categories, db.settings]) {
+    table.hook('creating', touch);
+    table.hook('updating', touch);
+    table.hook('deleting', touch);
+  }
+  // Another tab may have changed the data while this one was hidden.
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && touch());
+}
+
 /**
  * Backs up to Drive when data changed and it is safe to, then trims old automatic backups.
  * `force` backs up even when nothing changed or automatic backups are off (used before erasing a device).
  */
 export async function runAutoBackup({ force = false } = {}): Promise<'saved' | 'skipped' | 'failed'> {
   load();
+  watchChanges();
   if (running) return 'skipped';
+  if (!force && !dirty && cached && cached.hash === state.lastHash) return 'skipped';
   running = true;
   try {
     const settings = await getSettings();
@@ -97,9 +118,13 @@ export async function runAutoBackup({ force = false } = {}): Promise<'saved' | '
       if (existing.length === 0) markDecided();
       else set({ driveHasBackups: true });
     }
-    const data = await buildBackup();
-    const hash = await fingerprint(data);
-    set({ currentHash: hash });
+    if (force || dirty || !cached) {
+      dirty = false;
+      const built = await buildBackup();
+      cached = { data: built, hash: await fingerprint(built) };
+      set({ currentHash: cached.hash });
+    }
+    const { data, hash } = cached;
     const go = shouldAutoBackup({
       enabled: force || settings.autoBackup !== false,
       online: navigator.onLine,
@@ -115,11 +140,12 @@ export async function runAutoBackup({ force = false } = {}): Promise<'saved' | '
     });
     if (!go) return 'skipped';
     set({ running: true });
-    await saveBackupToDrive(rootId!, 'auto', data);
+    await saveBackupToDrive(rootId!, 'auto', { ...data, exportedAt: new Date().toISOString() });
     remember(hash);
     await prune(rootId!).catch(() => undefined);
     return 'saved';
   } catch (e) {
+    dirty = true;
     if (!(e instanceof DriveAuthError)) console.warn('Automatic backup failed', e);
     return 'failed';
   } finally {

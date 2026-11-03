@@ -10,7 +10,6 @@
     "check": "tsx tests/warranty.check.ts && tsx tests/backup.check.mts && tsx tests/backup-rules.check.ts && tsx tests/item-rules.check.ts"
   },
   "dependencies": {
-    "@google/genai": "^2.32.0",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
     "dexie": "^4.4.7",

@@ -10,7 +10,7 @@ const csp = [
   "style-src 'self' 'unsafe-inline' https://accounts.google.com",
   "img-src 'self' blob: data: https://*.googleusercontent.com https://*.gstatic.com https://*.google.com",
   "font-src 'self' data:",
-  "connect-src 'self' https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://apis.google.com https://content.googleapis.com",
+  "connect-src 'self' https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://apis.google.com https://content.googleapis.com https://generativelanguage.googleapis.com",
   "frame-src 'self' blob: https://accounts.google.com https://docs.google.com https://drive.google.com",
   "worker-src 'self' blob:",
   "manifest-src 'self'",

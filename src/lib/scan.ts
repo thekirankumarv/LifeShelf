@@ -1,7 +1,7 @@
 'use client';
 
-import { getAccessToken } from '@/lib/google/auth';
 import { formatName, isPdf, toJpeg } from '@/lib/files';
+import { GeminiError, generateJson, getGeminiKey } from '@/lib/gemini';
 
 export interface ScanResult {
   productName?: string | null;
@@ -15,7 +15,7 @@ export interface ScanResult {
   customerCareNumber?: string | null;
 }
 
-/** Keeps requests well under hosting body limits (~4.5 MB on Vercel once base64-encoded). */
+/** Keeps inline request data well under Gemini's 20 MB limit and quick to upload on mobile. */
 const MAX_RAW_BYTES = 3_000_000;
 /** Formats Gemini reads directly, used when this browser can't convert the image itself. */
 const GEMINI_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
@@ -43,16 +43,38 @@ async function toPayload(file: File): Promise<{ image: string; mimeType: string 
   );
 }
 
+const PROMPT = `Extract purchase details from this bill or invoice. Return JSON with:
+productName, brand, model, purchaseDate (YYYY-MM-DD), price (number in rupees, total paid for the main product),
+sellerName, invoiceNumber,
+warrantyMonths (number, only if the bill states a warranty period), customerCareNumber.
+Use null for anything not present. Do not guess.`;
+
+const text = { type: 'STRING', nullable: true };
+const num = { type: 'NUMBER', nullable: true };
+const SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    productName: text,
+    brand: text,
+    model: text,
+    purchaseDate: text,
+    price: num,
+    sellerName: text,
+    invoiceNumber: text,
+    warrantyMonths: num,
+    customerCareNumber: text,
+  },
+};
+
 export async function scanBill(file: File): Promise<ScanResult> {
+  const key = getGeminiKey();
+  if (!key) throw new Error('Add your free Gemini API key in Settings → Bill scanning to scan bills.');
   if (!navigator.onLine) throw new Error('Scanning needs an internet connection. You can enter the details by hand.');
-  const token = getAccessToken();
-  if (!token) throw new Error('Sign in with Google (or reconnect it) to scan bills.');
-  const res = await fetch('/api/scan-bill', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify(await toPayload(file)),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error ?? `Scan failed (${res.status})`);
-  return body;
+  const { image, mimeType } = await toPayload(file);
+  const data = image.replace(/^data:[\w/+.-]+;base64,/, '');
+  try {
+    return (await generateJson(key, [{ text: PROMPT }, { inlineData: { mimeType, data } }], SCHEMA)) as ScanResult;
+  } catch (e) {
+    throw e instanceof GeminiError ? new Error(`${e.title}. ${e.message}`) : e;
+  }
 }
