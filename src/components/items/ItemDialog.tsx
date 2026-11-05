@@ -68,9 +68,29 @@ const fromItem = (i: Item): ItemDraft => ({
 
 const opt = (s: string) => s.trim() || undefined;
 
+// Android can kill the page while the camera app is open; the form comes back from here on reload.
+const DRAFT_KEY = 'mw.itemDraft';
+type SavedDraft = { section: ItemSection; editId?: number; draft: ItemDraft };
+const readSaved = (): SavedDraft | null => {
+  try {
+    return JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? 'null');
+  } catch {
+    return null;
+  }
+};
+const clearSaved = () => {
+  try {
+    sessionStorage.removeItem(DRAFT_KEY);
+  } catch {}
+};
+
 /** Add/edit for medicines and groceries, plus the "what are you adding?" chooser. Mounted once in Providers. */
 export default function ItemDialog() {
   const state = useItemDialog();
+  useEffect(() => {
+    const saved = readSaved();
+    if (saved) openItemDialog(saved.section, saved.editId);
+  }, []);
   if (!state) return null;
   if (!state.section) return <AddChooser />;
   return <ItemEditor key={`${state.section}-${state.editId ?? 'new'}`} section={state.section} editId={state.editId} />;
@@ -112,7 +132,11 @@ function AddChooser() {
 
 function ItemEditor({ section, editId }: { section: ItemSection; editId?: number }) {
   const cfg = SECTIONS[section];
-  const [draft, setDraft] = useState<ItemDraft>(() => emptyDraft(section));
+  const [restored] = useState(() => {
+    const saved = readSaved();
+    return saved && saved.section === section && saved.editId === editId ? saved.draft : null;
+  });
+  const [draft, setDraft] = useState<ItemDraft>(() => restored ?? emptyDraft(section));
   const [existing, setExisting] = useState<Item | null>(null);
   const [staged, setStaged] = useState<File[]>([]);
   const [showErrors, setShowErrors] = useState(false);
@@ -127,9 +151,20 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
     void db.items.get(editId).then((i) => {
       if (!i) return;
       setExisting(i);
-      setDraft(fromItem(i));
+      if (!restored) setDraft(fromItem(i));
     });
-  }, [editId]);
+  }, [editId, restored]);
+
+  useEffect(() => {
+    if (restored) toast('Your details were kept, but the photo did not come through. Add it again.');
+  }, [restored]);
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ section, editId, draft } satisfies SavedDraft));
+    } catch {}
+  }, [section, editId, draft]);
+  // Runs on a normal close or save, not when the OS kills the page.
+  useEffect(() => clearSaved, []);
 
   const set = <K extends keyof ItemDraft>(k: K, v: ItemDraft[K]) => setDraft((d) => ({ ...d, [k]: v }));
   const errors = showErrors
@@ -186,17 +221,19 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
   return (
     <Dialog
       open
-      onClose={closeItemDialog}
+      onClose={saving ? () => undefined : closeItemDialog}
       size="lg"
       title={editId ? `Edit ${existing?.name ?? cfg.noun}` : isMed ? 'Add medicine' : 'Add grocery or household item'}
       description={editId ? undefined : isMed ? 'You will be told before it expires, and when it does.' : 'Track it so it gets used before it goes off.'}
       footer={
         <>
-          <Button variant="ghost" onClick={closeItemDialog}>Cancel</Button>
+          <Button variant="ghost" onClick={closeItemDialog} disabled={saving}>Cancel</Button>
           <Button onClick={save} loading={saving}>{editId ? 'Save changes' : isMed ? 'Save medicine' : 'Save item'}</Button>
         </>
       }
     >
+      {/* Locks every field and photo button while saving. */}
+      <fieldset disabled={saving} className="contents">
       <div className="flex flex-col gap-7">
         <Group title={isMed ? 'Medicine' : 'Item'}>
           <Field label="Name" hint={err('name')}>
@@ -292,6 +329,7 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
 
         <Field label="Notes">{(id) => <Textarea id={id} value={draft.notes} onChange={(e) => set('notes', e.target.value)} className="min-h-20" />}</Field>
       </div>
+      </fieldset>
     </Dialog>
   );
 }
