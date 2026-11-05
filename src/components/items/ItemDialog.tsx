@@ -1,6 +1,6 @@
 'use client';
 
-import { format } from 'date-fns';
+import { addMonths, format, parseISO } from 'date-fns';
 import { Camera, Images, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
@@ -12,6 +12,7 @@ import { syncPendingUploads } from '@/lib/documents';
 import { IMAGE_ACCEPT, fileProblem, withMime } from '@/lib/files';
 import { Dialog, closeDialogThen, toast, usePreview } from '@/components/ui/overlay';
 import { Button, Field, IconButton, Input, Select, Textarea, cn } from '@/components/ui/primitives';
+import { Chip } from '@/components/warranties/PurchaseForm';
 
 interface ItemDraft {
   name: string;
@@ -73,6 +74,8 @@ const fromItem = (i: Item): ItemDraft => ({
 });
 
 const opt = (s: string) => s.trim() || undefined;
+
+const BEST_BEFORE = [6, 12, 18, 24, 36];
 
 const checkable = (d: ItemDraft) => ({
   ...d,
@@ -179,6 +182,18 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
   useEffect(() => clearSaved, []);
 
   const set = <K extends keyof ItemDraft>(k: K, v: ItemDraft[K]) => setDraft((d) => ({ ...d, [k]: v }));
+  const [bestBefore, setBestBefore] = useState('');
+  const fillExpiry = (months: string, made: string) => {
+    if (Number(months) > 0 && made) set('expiryDate', format(addMonths(parseISO(made), Number(months)), 'yyyy-MM-dd'));
+  };
+  const applyBestBefore = (months: string) => {
+    setBestBefore(months);
+    fillExpiry(months, draft.manufactureDate);
+  };
+  const setManufactured = (made: string) => {
+    set('manufactureDate', made);
+    fillExpiry(bestBefore, made);
+  };
   const sectionItems = useItems(section);
   const categoryOptions = [...new Set([...cfg.categories, ...(sectionItems ?? []).map((i) => i.category?.trim()).filter((c): c is string => !!c)])];
   const errors = showErrors
@@ -312,17 +327,34 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
         </Group>
 
         <Group title="Dates">
-          <Field label="Expiry date" hint={err('expiryDate') ?? 'Printed as EXP or Use by on the pack.'}>
-            {(id) => <Input id={id} type="date" value={draft.expiryDate} onChange={(e) => set('expiryDate', e.target.value)} aria-invalid={!!errors.expiryDate} />}
-          </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Manufactured" hint={err('manufactureDate')}>
-              {(id) => <Input id={id} type="date" value={draft.manufactureDate} max={today()} onChange={(e) => set('manufactureDate', e.target.value)} aria-invalid={!!errors.manufactureDate} />}
+              {(id) => <Input id={id} type="date" value={draft.manufactureDate} max={today()} onChange={(e) => setManufactured(e.target.value)} aria-invalid={!!errors.manufactureDate} />}
             </Field>
             <Field label="Bought" hint={err('purchaseDate')}>
               {(id) => <Input id={id} type="date" value={draft.purchaseDate} max={today()} onChange={(e) => set('purchaseDate', e.target.value)} aria-invalid={!!errors.purchaseDate} />}
             </Field>
           </div>
+          <Field
+            label="Best before, months from manufacture"
+            hint={bestBefore && !draft.manufactureDate ? <span className="text-expiring">Enter the manufactured date to work out the expiry.</span> : 'Optional. For packs that print this instead of an expiry date.'}
+          >
+            {(id) => (
+              <div className="flex flex-col gap-2">
+                <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1" role="radiogroup" aria-label="Best before">
+                  {BEST_BEFORE.map((m) => (
+                    <Chip key={m} active={bestBefore === String(m)} onClick={() => applyBestBefore(bestBefore === String(m) ? '' : String(m))}>
+                      {m} months
+                    </Chip>
+                  ))}
+                </div>
+                <Input id={id} inputMode="numeric" value={bestBefore} onChange={(e) => applyBestBefore(e.target.value.replace(/\D/g, '').slice(0, 3))} placeholder="Or type the number of months" className="tabular" />
+              </div>
+            )}
+          </Field>
+          <Field label="Expiry date" hint={err('expiryDate') ?? (bestBefore && draft.manufactureDate ? 'Worked out from the manufactured date.' : 'Printed as EXP or Use by on the pack.')}>
+            {(id) => <Input id={id} type="date" value={draft.expiryDate} onChange={(e) => (setBestBefore(''), set('expiryDate', e.target.value))} aria-invalid={!!errors.expiryDate} />}
+          </Field>
         </Group>
 
         <Group title="Photos">
@@ -364,7 +396,7 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <fieldset className="flex flex-col gap-4">
+    <fieldset className="flex min-w-0 flex-col gap-4">
       <legend className="mb-4 font-display text-[15px] font-semibold">{title}</legend>
       {children}
     </fieldset>
