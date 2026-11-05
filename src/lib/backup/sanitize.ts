@@ -163,8 +163,6 @@ export function sanitizeItem(v: unknown): Item | null {
     prescribedFor: optStr(i.prescribedFor, 200),
     dosage: optStr(i.dosage, 500),
     storage: optStr(i.storage, 100),
-    openedDate: optDay(i.openedDate),
-    useWithinMonths: Math.round(num(i.useWithinMonths, 0, 120)) || undefined,
     notes: optStr(i.notes, 5000),
     images: arr(i.images).map(sanitizeItemImage).filter((x): x is ItemImage => !!x).slice(0, 20),
     status: oneOf(i.status, ['active', 'disposed'] as const, 'active'),

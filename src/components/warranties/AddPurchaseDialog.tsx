@@ -10,7 +10,7 @@ import { useGeminiKey } from '@/lib/gemini';
 import { attachDocuments, tryCreateProductFolder } from '@/lib/documents';
 import { findDuplicate } from '@/lib/warranty';
 import { BILL_ACCEPT, IMAGE_ACCEPT, fileProblem, withMime } from '@/lib/files';
-import { Dialog, confirm, toast, usePreview } from '@/components/ui/overlay';
+import { Dialog, closeDialogThen, confirm, toast, usePreview } from '@/components/ui/overlay';
 import PurchaseForm, { draftErrors, draftToProduct, emptyDraft, type PurchaseDraft } from '@/components/warranties/PurchaseForm';
 import { Button, cn } from '@/components/ui/primitives';
 
@@ -128,8 +128,7 @@ export default function AddPurchaseDialog() {
       if (bill) await attachDocuments(id, [bill], 'bill');
       else void tryCreateProductFolder(id);
       toast('Purchase saved');
-      closeAddPurchase();
-      router.push(`/purchases/view?id=${id}`);
+      closeDialogThen(() => (closeAddPurchase(), router.push(`/purchases/view?id=${id}`)));
     } catch (e) {
       toast(`Could not save: ${(e as Error).message}`, 'error');
     } finally {
@@ -138,8 +137,7 @@ export default function AddPurchaseDialog() {
   };
 
   const setUpScanning = () => {
-    closeAddPurchase();
-    router.push('/settings#scanning');
+    closeDialogThen(() => (closeAddPurchase(), router.push('/settings#scanning')));
   };
 
   return (

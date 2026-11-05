@@ -6,7 +6,7 @@ import { AlertTriangle, ArrowUpRight, Bell, CloudUpload, FileWarning, ScanLine, 
 import { motion } from 'motion/react';
 import { formatMoney, openAddPurchase, openItemDialog, useAllItems, useNow, useProducts, useSettings, type ItemView, type ProductView } from '@/lib/hooks';
 import { SECTIONS, SECTION_LIST } from '@/lib/items';
-import { describeExpiry, usableUntil } from '@/lib/item-rules';
+import { describeExpiry } from '@/lib/item-rules';
 import { SectionIcon } from '@/components/items/ItemsPage';
 import { parseDay, relativeDay } from '@/lib/warranty';
 import { PurchaseRow } from '@/components/warranties/PurchaseCard';
@@ -271,16 +271,16 @@ function Attention({
   now: Date;
 }) {
   type Row = { key: string; href: string; name: string; text: string; icon: React.ReactNode; bad?: boolean };
-  const byExpiry = (a: ItemView, b: ItemView) => usableUntil(a).localeCompare(usableUntil(b));
+  const byExpiry = (a: ItemView, b: ItemView) => a.expiryDate.localeCompare(b.expiryDate);
   const rows: Row[] = [
     ...items.filter((i) => i.derived === 'expired').sort(byExpiry).map((i) => ({
       key: `i${i.id}`, href: `${SECTIONS[i.section].path}?item=${i.id}`, name: i.name, bad: true,
-      text: `${SECTIONS[i.section].kind}, ${describeExpiry(usableUntil(i), now).toLowerCase()}`,
+      text: `${SECTIONS[i.section].kind}, ${describeExpiry(i.expiryDate, now).toLowerCase()}`,
       icon: <AlertTriangle className="size-4 text-white" />,
     })),
     ...items.filter((i) => i.derived === 'expiring').sort(byExpiry).map((i) => ({
       key: `i${i.id}`, href: `${SECTIONS[i.section].path}?item=${i.id}`, name: i.name,
-      text: `${SECTIONS[i.section].kind}, ${describeExpiry(usableUntil(i), now).toLowerCase()}`,
+      text: `${SECTIONS[i.section].kind}, ${describeExpiry(i.expiryDate, now).toLowerCase()}`,
       icon: <SectionIcon section={i.section} className="size-4 text-expiring" />,
     })),
     ...expiring.map((p) => ({ key: `p${p.id}`, href: `/purchases/view?id=${p.id}`, name: p.name, text: `Warranty ends ${relativeDay(p.expiryDate, now)}`, icon: <ShieldCheck className="size-4 text-expiring" /> })),

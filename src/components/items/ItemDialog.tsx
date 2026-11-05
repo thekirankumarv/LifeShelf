@@ -5,12 +5,12 @@ import { Camera, Images, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { db, type Item, type ItemSection } from '@/lib/db';
-import { closeItemDialog, openAddPurchase, openItemDialog, useItemDialog } from '@/lib/hooks';
+import { closeItemDialog, openAddPurchase, openItemDialog, useItemDialog, useItems } from '@/lib/hooks';
 import { SECTIONS, SECTION_LIST, STORAGE_PLACES, addItemImages, removeItemImage, saveItem } from '@/lib/items';
 import { itemErrors } from '@/lib/item-rules';
 import { syncPendingUploads } from '@/lib/documents';
 import { IMAGE_ACCEPT, fileProblem, withMime } from '@/lib/files';
-import { Dialog, toast, usePreview } from '@/components/ui/overlay';
+import { Dialog, closeDialogThen, toast, usePreview } from '@/components/ui/overlay';
 import { Button, Field, IconButton, Input, Select, Textarea, cn } from '@/components/ui/primitives';
 
 interface ItemDraft {
@@ -27,8 +27,6 @@ interface ItemDraft {
   prescribedFor: string;
   dosage: string;
   storage: string;
-  openedDate: string;
-  useWithinMonths: string;
   notes: string;
 }
 
@@ -48,8 +46,6 @@ const emptyDraft = (section: ItemSection): ItemDraft => ({
   prescribedFor: '',
   dosage: '',
   storage: SECTIONS[section].fields.storage ? 'Pantry' : '',
-  openedDate: '',
-  useWithinMonths: '',
   notes: '',
 });
 
@@ -67,20 +63,16 @@ const fromItem = (i: Item): ItemDraft => ({
   prescribedFor: i.prescribedFor ?? '',
   dosage: i.dosage ?? '',
   storage: i.storage ?? '',
-  openedDate: i.openedDate ?? '',
-  useWithinMonths: i.useWithinMonths ? String(i.useWithinMonths) : '',
   notes: i.notes ?? '',
 });
 
 const opt = (s: string) => s.trim() || undefined;
 
-const checkable = (d: ItemDraft, opened = true) => ({
+const checkable = (d: ItemDraft) => ({
   ...d,
   quantity: Number(d.quantity),
   purchaseDate: d.purchaseDate || undefined,
   manufactureDate: d.manufactureDate || undefined,
-  openedDate: opened ? d.openedDate || undefined : undefined,
-  useWithinMonths: opened && d.useWithinMonths ? Number(d.useWithinMonths) : undefined,
 });
 
 // Android can kill the page while the camera app is open; the form comes back from here on reload.
@@ -181,6 +173,8 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
   useEffect(() => clearSaved, []);
 
   const set = <K extends keyof ItemDraft>(k: K, v: ItemDraft[K]) => setDraft((d) => ({ ...d, [k]: v }));
+  const sectionItems = useItems(section);
+  const categoryOptions = [...new Set([...cfg.categories, ...(sectionItems ?? []).map((i) => i.category?.trim()).filter((c): c is string => !!c)])];
   const errors = showErrors
     ? itemErrors(checkable(draft))
     : {};
@@ -195,7 +189,7 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
 
   const save = async () => {
     const quantity = Number(draft.quantity);
-    const problems = itemErrors(checkable(draft, cfg.fields.opened));
+    const problems = itemErrors(checkable(draft));
     if (Object.keys(problems).length) return setShowErrors(true);
     setSaving(true);
     try {
@@ -214,8 +208,6 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
         prescribedFor: cfg.fields.medical ? opt(draft.prescribedFor) : undefined,
         dosage: cfg.fields.medical ? opt(draft.dosage) : undefined,
         storage: cfg.fields.storage ? opt(draft.storage) : undefined,
-        openedDate: cfg.fields.opened ? opt(draft.openedDate) : undefined,
-        useWithinMonths: cfg.fields.opened && draft.useWithinMonths ? Number(draft.useWithinMonths) : undefined,
         notes: opt(draft.notes),
       };
       const id = await saveItem(fields, editId);
@@ -223,8 +215,8 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
       void syncPendingUploads();
       void navigator.storage?.persist?.().catch(() => undefined);
       toast(editId ? 'Changes saved' : `${draft.name.trim()} added`);
-      closeItemDialog();
-      if (!editId && !pathname.startsWith(cfg.path)) router.push(cfg.path);
+      const goToSection = !editId && !pathname.startsWith(cfg.path);
+      closeDialogThen(() => (closeItemDialog(), goToSection && router.push(cfg.path)));
     } catch (e) {
       toast(`Could not save: ${(e as Error).message}`, 'error');
     } finally {
@@ -253,7 +245,7 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
       <div className="flex flex-col gap-7">
         <Group title={cfg.kind}>
           <Field label="Name" hint={err('name')}>
-            {(id) => <Input id={id} autoFocus value={draft.name} onChange={(e) => set('name', e.target.value)} placeholder={isMed ? 'e.g. Paracetamol' : cfg.fields.opened ? 'e.g. Vitamin C face serum' : 'e.g. Basmati rice'} aria-invalid={!!errors.name} />}
+            {(id) => <Input id={id} autoFocus value={draft.name} onChange={(e) => set('name', e.target.value)} placeholder={isMed ? 'e.g. Paracetamol' : cfg.section === 'care' ? 'e.g. Vitamin C face serum' : 'e.g. Basmati rice'} aria-invalid={!!errors.name} />}
           </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label={cfg.brandLabel}>
@@ -261,10 +253,12 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
             </Field>
             <Field label={cfg.categoryLabel}>
               {(id) => (
-                <Select id={id} value={draft.category} onChange={(e) => set('category', e.target.value)}>
-                  <option value="">Not set</option>
-                  {cfg.categories.map((c) => <option key={c}>{c}</option>)}
-                </Select>
+                <>
+                  <Input id={id} list={`${id}-options`} value={draft.category} onChange={(e) => set('category', e.target.value)} placeholder="Pick or type your own" autoComplete="off" />
+                  <datalist id={`${id}-options`}>
+                    {categoryOptions.map((c) => <option key={c} value={c} />)}
+                  </datalist>
+                </>
               )}
             </Field>
           </div>
@@ -312,24 +306,6 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
             </Field>
           </div>
         </Group>
-
-        {cfg.fields.opened && (
-          <Group title="After opening">
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Opened on" hint={err('openedDate')}>
-                {(id) => <Input id={id} type="date" value={draft.openedDate} max={today()} onChange={(e) => set('openedDate', e.target.value)} aria-invalid={!!errors.openedDate} />}
-              </Field>
-              <Field label="Use within" hint={err('useWithinMonths') ?? 'Months, from the open-jar symbol, e.g. 12M.'}>
-                {(id) => (
-                  <Select id={id} value={draft.useWithinMonths} onChange={(e) => set('useWithinMonths', e.target.value)} aria-invalid={!!errors.useWithinMonths}>
-                    <option value="">Not set</option>
-                    {[3, 6, 9, 12, 18, 24, 36].map((m) => <option key={m} value={m}>{m} months</option>)}
-                  </Select>
-                )}
-              </Field>
-            </div>
-          </Group>
-        )}
 
         <Group title="Photos">
           <div className="flex flex-wrap gap-2">

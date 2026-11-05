@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { cancelAccountSwitch, switchAccountAndErase, useAuth } from '@/lib/google/auth';
 import { describeLoss, describeRisk } from '@/lib/backup/autobackup';
-import { Dialog, toast } from '@/components/ui/overlay';
+import { Dialog, closeDialogThen, toast } from '@/components/ui/overlay';
 import { Button } from '@/components/ui/primitives';
 
 export default function AccountSwitchDialog() {
@@ -22,7 +22,7 @@ export default function AccountSwitchDialog() {
     await switchAccountAndErase();
     setBusy(false);
     toast(`Signed in as ${mismatch?.newEmail}`);
-    router.push('/');
+    closeDialogThen(() => router.push('/'));
   };
 
   return (

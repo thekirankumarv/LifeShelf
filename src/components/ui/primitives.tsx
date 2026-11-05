@@ -2,8 +2,8 @@
 
 import clsx, { type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import { Loader2 } from 'lucide-react';
-import { forwardRef, useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { Loader2, X } from 'lucide-react';
+import { forwardRef, useId, type ButtonHTMLAttributes, type ChangeEvent, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { STATUS_LABEL, type WarrantyStatus } from '@/lib/warranty';
 
 export const cn = (...c: ClassValue[]) => twMerge(clsx(c));
@@ -63,7 +63,7 @@ export function IconButton({
 }
 
 const fieldBase =
-  'w-full rounded-xl border border-line bg-surface px-3.5 text-[15px] text-ink placeholder:text-muted/70 transition-[border,box-shadow] hover:border-line-strong focus:border-focus focus:outline-none focus:ring-4 focus:ring-focus/15 aria-[invalid=true]:border-expired';
+  'w-full rounded-xl border border-line bg-surface px-3.5 text-[15px] text-ink placeholder:text-muted/70 transition-[border,box-shadow] hover:border-line-strong focus:border-ink/40 focus:outline-none focus:ring-4 focus:ring-ink/[0.06] aria-[invalid=true]:border-expired';
 
 export function Field({
   label,
@@ -97,7 +97,23 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
   { className, ...rest },
   ref,
 ) {
-  return <input ref={ref} className={cn(fieldBase, 'h-11', className)} {...rest} />;
+  const clearable = rest.type === 'date' && !!rest.value && !rest.required && !rest.readOnly && !!rest.onChange;
+  const input = <input ref={ref} className={cn(fieldBase, 'h-11', clearable && 'pr-16 pointer-coarse:pr-10', className)} {...rest} />;
+  if (!clearable) return input;
+  return (
+    <div className="relative">
+      {input}
+      <button
+        type="button"
+        aria-label="Clear date"
+        disabled={rest.disabled}
+        onClick={() => rest.onChange!({ target: { value: '' }, currentTarget: { value: '' } } as ChangeEvent<HTMLInputElement>)}
+        className="absolute top-1/2 right-10 flex size-7 pointer-coarse:right-2 -translate-y-1/2 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-ink"
+      >
+        <X className="size-4" />
+      </button>
+    </div>
+  );
 });
 
 export function Select({ className, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {

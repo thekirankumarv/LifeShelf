@@ -6,6 +6,18 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { Button, IconButton, cn } from '@/components/ui/primitives';
 import { isImage, isPdf, toJpeg } from '@/lib/files';
 
+// Each open dialog adds a history entry so the back gesture closes it.
+const DIALOG_KEY = '__dialog';
+const dialogOnTop = () => typeof history !== 'undefined' && !!history.state?.[DIALOG_KEY];
+const openDialogs = new Set<string>();
+
+/** Pops the top dialog's history entry, then runs `fn`, so navigation doesn't race the back step. */
+export function closeDialogThen(fn: () => void) {
+  if (!dialogOnTop()) return fn();
+  window.addEventListener('popstate', () => setTimeout(fn), { once: true });
+  history.back();
+}
+
 export function Dialog({
   open,
   onClose,
@@ -24,10 +36,40 @@ export function Dialog({
   size?: 'sm' | 'md' | 'lg' | 'xl';
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+  const entry = useRef<string | null>(null);
+  const dismiss = () => (entry.current && history.state?.[DIALOG_KEY] === entry.current ? history.back() : onCloseRef.current());
+  const dismissRef = useRef(dismiss);
+  useEffect(() => {
+    dismissRef.current = dismiss;
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    const id = crypto.randomUUID();
+    entry.current = id;
+    const state = { ...history.state, [DIALOG_KEY]: id };
+    // A dialog that replaces one closing in the same render takes over its entry.
+    if (dialogOnTop() && !openDialogs.has(history.state[DIALOG_KEY])) history.replaceState(state, '');
+    else history.pushState(state, '');
+    openDialogs.add(id);
+    const onPop = () => history.state?.[DIALOG_KEY] !== id && onCloseRef.current();
+    window.addEventListener('popstate', onPop);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      entry.current = null;
+      openDialogs.delete(id);
+      setTimeout(() => history.state?.[DIALOG_KEY] === id && history.back());
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const prev = document.activeElement as HTMLElement | null;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && dismissRef.current();
     document.addEventListener('keydown', onKey);
     document.body.style.overflow = 'hidden';
     requestAnimationFrame(() => panel.current?.focus());
@@ -36,7 +78,7 @@ export function Dialog({
       document.body.style.overflow = '';
       prev?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   return (
     <AnimatePresence>
@@ -47,7 +89,7 @@ export function Dialog({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onClick={onClose}
+            onClick={dismiss}
           />
           <motion.div
             ref={panel}
@@ -72,7 +114,7 @@ export function Dialog({
                 <h2 className="font-display text-xl font-semibold tracking-tight wrap-anywhere">{title}</h2>
                 {description && <p className="mt-1 text-sm text-muted">{description}</p>}
               </div>
-              <IconButton label="Close" onClick={onClose} className="-mt-1 -mr-2">
+              <IconButton label="Close" onClick={dismiss} className="-mt-1 -mr-2">
                 <X className="size-5" />
               </IconButton>
             </div>
@@ -99,6 +141,7 @@ const setConfirm = (s: typeof confirmState) => {
   confirmListeners.forEach((l) => l());
 };
 
+const settling = new WeakSet<object>();
 export const confirm = (opts: ConfirmOpts) => new Promise<boolean>((resolve) => setConfirm({ ...opts, resolve }));
 
 export function ConfirmHost() {
@@ -108,8 +151,12 @@ export function ConfirmHost() {
     () => null,
   );
   const done = (v: boolean) => {
-    s?.resolve(v);
-    setConfirm(null);
+    if (!s || settling.has(s)) return;
+    settling.add(s);
+    closeDialogThen(() => {
+      s.resolve(v);
+      if (confirmState === s) setConfirm(null);
+    });
   };
   return (
     <Dialog

@@ -33,7 +33,7 @@ interface SectionConfig {
   categories: string[];
   units: string[];
   /** Which optional field groups the form shows. */
-  fields: { medical?: boolean; storage?: boolean; opened?: boolean };
+  fields: { medical?: boolean; storage?: boolean };
   soonKey: 'medicineSoonDays' | 'groceriesSoonDays' | 'careSoonDays';
   defaultSoonDays: number;
   soonChoices: number[];
@@ -119,14 +119,14 @@ export const SECTIONS: Record<ItemSection, SectionConfig> = {
     addLabel: 'Add product',
     homeAddLabel: 'Add skincare',
     addTitle: 'Add personal care product',
-    addHint: 'Add when you opened it, and it is tracked by whichever comes first: expiry or the use-within period.',
+    addHint: 'You will be told before it expires, so you can replace it in time.',
     chooserBody: 'Skincare, perfume, shampoo, makeup. Know when they have gone off.',
     homeEmpty: 'Add skincare and toiletries',
     brandLabel: 'Brand',
     categoryLabel: 'Type',
     categories: ['Skincare', 'Haircare', 'Fragrance', 'Makeup', 'Oral care', 'Bath & body', 'Shaving', 'Sun care', 'Other'],
     units: ['bottles', 'tubes', 'jars', 'pcs', 'ml', 'g'],
-    fields: { opened: true },
+    fields: {},
     soonKey: 'careSoonDays',
     defaultSoonDays: 30,
     soonChoices: [7, 14, 30, 60, 90],

@@ -19,9 +19,9 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { ItemImage, ItemSection } from '@/lib/db';
 import { openItemDialog, useItems, useNow, useSettings, type ItemView } from '@/lib/hooks';
 import { SECTIONS, deleteItems, getItemImageBlob, quantityLabel, setDisposed, soonDaysFor } from '@/lib/items';
-import { ITEM_STATUS_LABEL, describeExpiry, usableUntil, type ItemStatus } from '@/lib/item-rules';
+import { ITEM_STATUS_LABEL, describeExpiry, type ItemStatus } from '@/lib/item-rules';
 import { DriveAuthError } from '@/lib/google/drive';
-import { Dialog, confirm, toast, usePreview } from '@/components/ui/overlay';
+import { Dialog, closeDialogThen, confirm, toast, usePreview } from '@/components/ui/overlay';
 import { Chip } from '@/components/warranties/PurchaseForm';
 import { Button, EmptyState, IconButton, Input, PageHeader, Select, cn } from '@/components/ui/primitives';
 
@@ -67,7 +67,8 @@ export default function ItemsPage({ section }: { section: ItemSection }) {
   const [deleting, setDeleting] = useState<ItemView[] | null>(null);
   const openId = Number(params.get('item')) || null;
   const open = items?.find((i) => i.id === openId) ?? null;
-  const setOpen = (id: number | null) => router.replace(id ? `${cfg.path}?item=${id}` : cfg.path, { scroll: false });
+  const setOpen = (id: number | null) =>
+    id ? router.replace(`${cfg.path}?item=${id}`, { scroll: false }) : closeDialogThen(() => router.replace(cfg.path, { scroll: false }));
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: items?.length ?? 0, active: 0 };
@@ -93,7 +94,7 @@ export default function ItemsPage({ section }: { section: ItemSection }) {
       .sort((a, b) => {
         if (sort === 'name') return a.name.localeCompare(b.name);
         if (sort === 'added') return (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
-        return rank[a.derived] - rank[b.derived] || usableUntil(a).localeCompare(usableUntil(b));
+        return rank[a.derived] - rank[b.derived] || a.expiryDate.localeCompare(b.expiryDate);
       });
   }, [items, filter, category, q, sort]);
 
@@ -260,7 +261,7 @@ function ItemCard({ item, now, selecting, selected, onClick }: { item: ItemView;
         </span>
         <span className="mt-1.5 flex items-center justify-between gap-2">
           <span className={cn('truncate text-[13px] font-medium tabular', TONE[item.derived].text)}>
-            {item.derived === 'disposed' ? `Disposed ${item.disposedAt ? format(parseISO(item.disposedAt), 'MMM d') : ''}` : describeExpiry(usableUntil(item), now)}
+            {item.derived === 'disposed' ? `Disposed ${item.disposedAt ? format(parseISO(item.disposedAt), 'MMM d') : ''}` : describeExpiry(item.expiryDate, now)}
           </span>
           <ItemBadge status={item.derived} />
         </span>
@@ -287,12 +288,8 @@ function ItemDetail({
   const cfg = SECTIONS[item.section];
   const expired = item.derived === 'expired';
   const day = (d?: string) => (d ? format(parseISO(d), 'MMMM d, yyyy') : null);
-  const until = usableUntil(item);
   const rows: [string, ReactNode][] = [
     ['Expires', day(item.expiryDate)],
-    ...(cfg.fields.opened
-      ? ([['Opened', day(item.openedDate)], ['Use within', item.useWithinMonths ? `${item.useWithinMonths} months of opening` : null]] as [string, ReactNode][])
-      : []),
     ['Manufactured', day(item.manufactureDate)],
     ['Bought', day(item.purchaseDate)],
     ['Quantity', quantityLabel(item.quantity, item.unit)],
@@ -318,21 +315,21 @@ function ItemDetail({
           ) : (
             <Button variant={expired ? 'danger' : 'secondary'} icon={<Archive className="size-4" />} onClick={() => onDisposed(item, true)}>Mark disposed</Button>
           )}
-          <Button icon={<Pencil className="size-4" />} onClick={() => (onClose(), openItemDialog(item.section, item.id))}>Edit</Button>
+          <Button icon={<Pencil className="size-4" />} onClick={() => closeDialogThen(() => (onClose(), openItemDialog(item.section, item.id)))}>Edit</Button>
         </>
       }
     >
       <div className="flex flex-col gap-5">
         <div className={cn('rounded-2xl px-5 py-4', expired ? 'bg-expired text-white' : item.derived === 'expiring' ? 'bg-expiring-soft' : item.derived === 'disposed' ? 'bg-surface-2' : 'bg-covered-soft')}>
           <div className={cn('font-display text-2xl font-semibold tracking-tight', !expired && TONE[item.derived].text)}>
-            {item.derived === 'disposed' ? 'Disposed' : describeExpiry(until, now)}
+            {item.derived === 'disposed' ? 'Disposed' : describeExpiry(item.expiryDate, now)}
           </div>
           <p className={cn('mt-0.5 text-sm', expired ? 'text-white/85' : 'text-ink-2')}>
             {expired
               ? cfg.expiredAdvice
               : item.derived === 'disposed'
                 ? `Marked disposed${item.disposedAt ? ` on ${format(parseISO(item.disposedAt), 'MMM d, yyyy')}` : ''}.`
-                : `Use by ${day(until)}${until !== item.expiryDate ? ', counted from when you opened it' : ''}.`}
+                : `Use by ${day(item.expiryDate)}.`}
           </p>
         </div>
 
@@ -447,7 +444,7 @@ function DeleteChecklist({ items, onClose, onDone }: { items: ItemView[] | null;
                 />
                 <span className="min-w-0 flex-1">
                   <span className={cn('block truncate text-sm font-medium', !on && 'text-muted line-through')}>{i.name}</span>
-                  <span className="block text-xs text-muted">{ITEM_STATUS_LABEL[i.derived]}, {i.derived === 'expired' ? 'expired' : 'expires'} {format(parseISO(usableUntil(i)), 'MMM d, yyyy')}</span>
+                  <span className="block text-xs text-muted">{ITEM_STATUS_LABEL[i.derived]}, {i.derived === 'expired' ? 'expired' : 'expires'} {format(parseISO(i.expiryDate), 'MMM d, yyyy')}</span>
                 </span>
               </label>
             </li>

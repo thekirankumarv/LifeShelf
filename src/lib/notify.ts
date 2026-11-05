@@ -3,7 +3,7 @@
 import { format } from 'date-fns';
 import { useSyncExternalStore } from 'react';
 import { db, getSettings, type AppSettings, type Product, type Reminder } from '@/lib/db';
-import { describeExpiry, dueExpiryAlerts, usableUntil } from '@/lib/item-rules';
+import { describeExpiry, dueExpiryAlerts } from '@/lib/item-rules';
 import { SECTIONS, SECTION_LIST, soonDaysBySection } from '@/lib/items';
 import { describeLeft, dueOccurrence, getStatus, parseDay } from '@/lib/warranty';
 
@@ -116,7 +116,7 @@ async function notifyExpiries(settings: AppSettings, now: Date) {
       const body =
         kind === 'expired'
           ? `Check and dispose of ${group.length === 1 ? 'it' : 'them'} safely: ${group.map((i) => i.name).join(', ')}`
-          : group.map((i) => `${i.name}: ${describeExpiry(usableUntil(i), now).toLowerCase()}`).join('\n');
+          : group.map((i) => `${i.name}: ${describeExpiry(i.expiryDate, now).toLowerCase()}`).join('\n');
       await showNotification(title, body, `${cfg.path}?filter=${kind === 'expired' ? 'expired' : 'expiring'}`).catch(() => undefined);
     }
   }

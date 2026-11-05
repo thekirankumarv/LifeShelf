@@ -102,9 +102,6 @@ export interface Item {
   dosage?: string;
   /** Groceries only: pantry, fridge, freezer… */
   storage?: string;
-  /** Personal care: cosmetics go off a set time after opening (the open-jar "12M" symbol). */
-  openedDate?: string;
-  useWithinMonths?: number;
   notes?: string;
   images: ItemImage[];
   status: ItemStoredStatus;

@@ -19,7 +19,7 @@ Keep track of what you own and when it runs out. LifeShelf brings warranties, me
 - Independent sections, each with its own fields:
   - Medicines: strength, form, batch number, dosage, prescribed for.
   - Groceries: category and where the item is kept.
-  - Personal care: when it was opened and how many months it lasts after opening (the open-jar "12M" symbol). It expires on whichever comes first.
+  - Personal care: skincare, haircare, fragrance and other toiletries.
 - Each section is one entry in `SECTIONS` (`src/lib/items.ts`); adding another is mostly config.
 - Lists filter by category with chips.
 - All record manufacturing, purchase and expiry dates, quantity and unit, and optional photos from the camera or gallery.
