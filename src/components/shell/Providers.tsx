@@ -16,6 +16,15 @@ import '@/lib/install';
 
 const THEME_KEY = 'mw.theme';
 
+/** Installed apps resume instead of reloading, so pick up a new deploy on return. Skipped while a dialog is open. */
+async function reloadIfUpdated() {
+  if (process.env.NODE_ENV !== 'production' || document.querySelector('[role="dialog"]')) return;
+  const live = await fetch('/version.json', { cache: 'no-store' })
+    .then((r) => r.json())
+    .catch(() => null);
+  if (live?.build && live.build !== process.env.NEXT_PUBLIC_BUILD_ID) location.reload();
+}
+
 export default function Providers({ children }: { children: ReactNode }) {
   // Raw query: undefined until loaded, so the saved theme isn't overwritten by the default.
   const theme = useLiveQuery(() => db.settings.get(1).then((s) => s?.theme ?? 'system'));
@@ -35,7 +44,7 @@ export default function Providers({ children }: { children: ReactNode }) {
     const check = () => void runReminderCheck();
     // Uploads first, so the backup records the Drive ids of freshly uploaded files.
     const sync = () => void syncPendingUploads().finally(() => runAutoBackup());
-    const onVisible = () => document.visibilityState === 'visible' && (check(), sync());
+    const onVisible = () => document.visibilityState === 'visible' && (check(), sync(), void reloadIfUpdated());
     check();
     sync();
     const timer = setInterval(check, 60_000);
