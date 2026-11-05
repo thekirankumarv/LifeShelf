@@ -337,12 +337,12 @@ function ItemDetail({
         </dl>
         {item.notes && <p className="text-sm whitespace-pre-wrap text-ink-2">{item.notes}</p>}
       </div>
-      <PhotoViewer image={photo} onClose={() => setPhoto(null)} />
+      <PhotoViewer image={photo} title={item.name} onClose={() => setPhoto(null)} />
     </Dialog>
   );
 }
 
-function PhotoViewer({ image, onClose }: { image: ItemImage | null; onClose: () => void }) {
+function PhotoViewer({ image, title, onClose }: { image: ItemImage | null; title: string; onClose: () => void }) {
   const [result, setResult] = useState<{ id: string; blob?: Blob; failed?: string } | null>(null);
   useEffect(() => {
     if (!image) return;
@@ -360,7 +360,7 @@ function PhotoViewer({ image, onClose }: { image: ItemImage | null; onClose: () 
   const failed = current?.failed ?? null;
   const preview = usePreview(blob, image?.name);
   return (
-    <Dialog open={!!image} onClose={onClose} title={image?.name ?? ''} size="lg">
+    <Dialog open={!!image} onClose={onClose} title={title} size="lg">
       {preview.url && preview.kind === 'image' ? (
         <img src={preview.url} alt={image?.name} className="mx-auto max-h-[70dvh] rounded-xl object-contain" />
       ) : image?.thumb ? (

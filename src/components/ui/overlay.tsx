@@ -69,7 +69,7 @@ export function Dialog({
             <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-line-strong sm:hidden" />
             <div className="flex items-start justify-between gap-4 px-6 pt-5 pb-2 sm:pt-6">
               <div className="min-w-0">
-                <h2 className="font-display text-xl font-semibold tracking-tight">{title}</h2>
+                <h2 className="font-display text-xl font-semibold tracking-tight wrap-anywhere">{title}</h2>
                 {description && <p className="mt-1 text-sm text-muted">{description}</p>}
               </div>
               <IconButton label="Close" onClick={onClose} className="-mt-1 -mr-2">

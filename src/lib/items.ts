@@ -131,13 +131,16 @@ const dataUrl = (blob: Blob) =>
 
 /** Adds photos: a small thumbnail is kept with the item, the full photo uploads to Drive. */
 export async function addItemImages(itemId: number, files: File[]) {
+  const item = await db.items.get(itemId);
+  const taken = item?.images.length ?? 0;
   const prepared = await Promise.all(
-    files.filter((f) => isImage(f)).map(async (file) => {
+    files.filter((f) => isImage(f)).map(async (file, i) => {
       const thumb = await toJpeg(file, 320, 0.72);
       const full = (await toJpeg(file, 2000, 0.85)) ?? file;
       const image: ItemImage = {
         id: uid(),
-        name: full === file ? file.name : file.name.replace(/\.\w+$/, '') + '.jpg',
+        // Named after the item, not the camera's random filename.
+        name: `${item?.name ?? 'Photo'}${taken + i ? ` (${taken + i + 1})` : ''}.${full === file ? (file.name.match(/\.(\w+)$/)?.[1] ?? 'jpg') : 'jpg'}`,
         mimeType: full.type || file.type,
         driveFileId: '',
         syncState: 'pending',
