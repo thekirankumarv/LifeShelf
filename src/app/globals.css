@@ -23,6 +23,8 @@
   --claimed-soft: #ece9fb;
   --extended: #1f7ab8;
   --extended-soft: #e2eff8;
+  --care: #b8407a;
+  --care-soft: #f9e6ef;
 
   --shadow-sm: 0 1px 2px rgb(24 32 46 / 0.06);
   --shadow-lg: 0 20px 48px -12px rgb(24 32 46 / 0.22), 0 2px 6px rgb(24 32 46 / 0.06);
@@ -50,6 +52,8 @@
   --claimed-soft: #262145;
   --extended: #5fb2ec;
   --extended-soft: #142c3d;
+  --care: #f08cbc;
+  --care-soft: #3d1a2b;
 
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-lg: 0 24px 56px -12px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.04);
@@ -76,6 +80,8 @@
   --color-claimed-soft: var(--claimed-soft);
   --color-extended: var(--extended);
   --color-extended-soft: var(--extended-soft);
+  --color-care: var(--care);
+  --color-care-soft: var(--care-soft);
   --font-sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-bricolage), var(--font-geist), sans-serif;
   --shadow-soft: var(--shadow-sm);

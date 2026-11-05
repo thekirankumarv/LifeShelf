@@ -1,7 +1,8 @@
 'use client';
 
 import { format } from 'date-fns';
-import type { DocumentKind, Item, Product } from '@/lib/db';
+import type { DocumentKind, Item, ItemSection, Product } from '@/lib/db';
+import { SECTION_LIST } from '@/lib/items';
 import { FOLDER_MIME, createDriveFolder, deleteDriveFile, listDriveFiles, updateDriveFile, uploadFileToDrive, type DriveFile, type DriveMeta } from '@/lib/google/drive';
 import { parseDay } from '@/lib/warranty';
 
@@ -15,6 +16,7 @@ import { parseDay } from '@/lib/warranty';
  *         invoice.pdf
  *     Medicines/                           photos of medicines
  *     Groceries & Household/               photos of groceries and household items
+ *     Personal care/                       photos of skincare, toiletries and cosmetics
  *     Backups/
  *       LifeShelf automatic backup 2026-11-03 09.30.json.gz
  *
@@ -49,8 +51,9 @@ What's inside
 Warranties/             One folder per purchase, with its invoices, bill photos and warranty cards.
 Medicines/              Photos of your medicines.
 Groceries & Household/  Photos of groceries and household items.
+Personal care/          Photos of your skincare, toiletries and cosmetics.
 Backups/                Backups of everything in LifeShelf: purchases, warranties, medicines,
-                        groceries, reminders and settings. New ones are added automatically.
+                        groceries, personal care, reminders and settings. New ones are added automatically.
 
 Please don't delete this folder
 -------------------------------
@@ -107,7 +110,7 @@ async function ensureReadme(rootId: string) {
   });
 }
 
-type Layout = { purchasesId: string; backupsId: string; medicinesId: string; groceriesId: string };
+type Layout = { purchasesId: string; backupsId: string; sectionIds: Record<ItemSection, string> };
 const layouts = new Map<string, Promise<Layout>>();
 
 /** Section subfolders plus the READ ME, created once per root and cached. Renames the app's first folder names. */
@@ -115,15 +118,15 @@ export function ensureLayout(rootId: string) {
   let pending = layouts.get(rootId);
   if (!pending) {
     pending = (async () => {
-      const [purchasesId, backupsId, medicinesId, groceriesId] = await Promise.all([
+      const [purchasesId, backupsId, ...sectionFolders] = await Promise.all([
         ensureChildFolder(rootId, 'purchases', 'Warranties', 'One folder per purchase, holding its invoices, bill photos and warranty cards. Managed by LifeShelf.', 'Purchases'),
         ensureChildFolder(rootId, 'backups', 'Backups', 'Backups of everything in LifeShelf, used to restore the app on a new device. Managed by LifeShelf.'),
-        ensureChildFolder(rootId, 'medicines', 'Medicines', 'Photos of your medicines. Managed by LifeShelf.'),
-        ensureChildFolder(rootId, 'groceries', 'Groceries & Household', 'Photos of groceries and household items. Managed by LifeShelf.'),
+        ...SECTION_LIST.map(({ folder }) => ensureChildFolder(rootId, folder.key, folder.name, folder.description)),
         ensureReadme(rootId),
         renameLegacyRoot(rootId),
       ]);
-      return { purchasesId, backupsId, medicinesId, groceriesId };
+      const sectionIds = Object.fromEntries(SECTION_LIST.map((c, i) => [c.section, sectionFolders[i] as string])) as Record<ItemSection, string>;
+      return { purchasesId: purchasesId as string, backupsId: backupsId as string, sectionIds };
     })();
     pending.catch(() => layouts.delete(rootId));
     layouts.set(rootId, pending);

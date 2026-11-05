@@ -30,7 +30,7 @@ import { DriveAuthError, parseFolderId, validateFolder } from '@/lib/google/driv
 import { adoptRoot, createRoot, ensureLayout, findExistingRoot } from '@/lib/google/vault';
 import { describeLoss, markDecided, prepareForErase, runAutoBackup, refreshBackupState, useBackupState } from '@/lib/backup/autobackup';
 import { pickDriveFolder, pickerAvailable } from '@/lib/google/picker';
-import { soonDaysFor } from '@/lib/items';
+import { SECTION_LIST, soonDaysFor } from '@/lib/items';
 import { syncPendingUploads, verifyDriveFiles } from '@/lib/documents';
 import { backupBlob, backupFileName, describeContents, downloadBlob, localContents, fetchDriveBackup, listDriveBackups, parseBackup, restoreBackup, saveBackupToDrive, type BackupFile, type DriveBackup } from '@/lib/backup/backup';
 import { GeminiError, KEY_URL, keyProblem, maskKey, saveGeminiKey, useGeminiKey, verifyKey } from '@/lib/gemini';
@@ -812,25 +812,20 @@ function NotificationsSection({ settings }: { settings: AppSettings }) {
           control={<Toggle label="Browser notifications" checked={!!settings.browserNotificationsEnabled && perm === 'granted'} onChange={toggleBrowser} disabled={perm === 'unsupported'} />}
         />
         <SettingRow
-          title="Expiry alerts for medicines and groceries"
+          title="Expiry alerts for medicines, groceries and personal care"
           body="A notification when something enters its warning window, and again when it expires."
           control={<Toggle label="Expiry alerts" checked={settings.expiryAlerts !== false} onChange={(v) => updateSettings({ expiryAlerts: v })} />}
         />
-        <div className="grid gap-4 px-5 py-4 sm:grid-cols-2">
-          <Field label="Warn about medicines" hint="Medicines turn amber this long before expiry.">
-            {(id) => (
-              <Select id={id} value={soonDaysFor(settings, 'medicine')} onChange={(e) => updateSettings({ medicineSoonDays: Number(e.target.value) })}>
-                {[7, 14, 30, 60, 90].map((d) => <option key={d} value={d}>{d} days before</option>)}
-              </Select>
-            )}
-          </Field>
-          <Field label="Warn about groceries" hint="Groceries and household items turn amber this long before expiry.">
-            {(id) => (
-              <Select id={id} value={soonDaysFor(settings, 'grocery')} onChange={(e) => updateSettings({ groceriesSoonDays: Number(e.target.value) })}>
-                {[1, 2, 3, 5, 7, 14, 30].map((d) => <option key={d} value={d}>{d} day{d > 1 ? 's' : ''} before</option>)}
-              </Select>
-            )}
-          </Field>
+        <div className="grid gap-4 px-5 py-4 sm:grid-cols-3">
+          {SECTION_LIST.map((c) => (
+            <Field key={c.section} label={`Warn about ${c.title.toLowerCase()}`} hint={`${c.title} turn amber this long before expiry.`}>
+              {(id) => (
+                <Select id={id} value={soonDaysFor(settings, c.section)} onChange={(e) => updateSettings({ [c.soonKey]: Number(e.target.value) })}>
+                  {c.soonChoices.map((d) => <option key={d} value={d}>{d} day{d > 1 ? 's' : ''} before</option>)}
+                </Select>
+              )}
+            </Field>
+          ))}
         </div>
         <div className="px-5 py-4">
           <div className="text-[15px] font-medium">Default warranty reminders for new purchases</div>

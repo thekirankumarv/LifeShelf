@@ -1,6 +1,6 @@
 // Offline shell: network-first for pages, cache-first for hashed static assets.
-const CACHE = 'lifeshelf-v1';
-const SHELL = ['/', '/purchases', '/purchases/view', '/medicines', '/groceries', '/reminders', '/settings', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
+const CACHE = 'lifeshelf-v2';
+const SHELL = ['/', '/purchases', '/purchases/view', '/medicines', '/groceries', '/personal-care', '/reminders', '/settings', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

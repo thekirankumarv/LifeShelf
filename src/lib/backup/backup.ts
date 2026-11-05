@@ -120,8 +120,11 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 /** "8 warranties, 6 medicines and 7 groceries". */
 export function describeContents(products: number, items: Pick<Item, 'section'>[]): string {
-  const meds = items.filter((i) => i.section === 'medicine').length;
-  const parts = [plural(products, 'warranty', 'warranties'), plural(meds, 'medicine', 'medicines'), plural(items.length - meds, 'grocery', 'groceries')];
+  const count = (section: Item['section']) => items.filter((i) => i.section === section).length;
+  const care = count('care');
+  const parts = [plural(products, 'warranty', 'warranties'), plural(count('medicine'), 'medicine', 'medicines'), plural(count('grocery'), 'grocery', 'groceries')];
+  // Listed only when present, so older backups read as before.
+  if (care) parts.push(plural(care, 'personal care product', 'personal care products'));
   return `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 }
 

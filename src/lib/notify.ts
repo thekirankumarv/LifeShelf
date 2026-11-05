@@ -3,8 +3,8 @@
 import { format } from 'date-fns';
 import { useSyncExternalStore } from 'react';
 import { db, getSettings, type AppSettings, type Product, type Reminder } from '@/lib/db';
-import { describeExpiry, dueExpiryAlerts } from '@/lib/item-rules';
-import { SECTIONS, soonDaysFor } from '@/lib/items';
+import { describeExpiry, dueExpiryAlerts, usableUntil } from '@/lib/item-rules';
+import { SECTIONS, SECTION_LIST, soonDaysBySection } from '@/lib/items';
 import { describeLeft, dueOccurrence, getStatus, parseDay } from '@/lib/warranty';
 
 interface DueItem {
@@ -104,9 +104,9 @@ async function checkDue(now: Date) {
 /** One grouped notification per section and kind, e.g. "2 medicines have expired". Each item alerts once per stage. */
 async function notifyExpiries(settings: AppSettings, now: Date) {
   const items = await db.items.where('status').equals('active').toArray();
-  const alerts = dueExpiryAlerts(items, { medicine: soonDaysFor(settings, 'medicine'), grocery: soonDaysFor(settings, 'grocery') }, now);
+  const alerts = dueExpiryAlerts(items, soonDaysBySection(settings), now);
   if (!alerts.length) return;
-  for (const section of ['medicine', 'grocery'] as const) {
+  for (const { section } of SECTION_LIST) {
     for (const kind of ['expired', 'soon'] as const) {
       const group = alerts.filter((a) => a.item.section === section && a.kind === kind).map((a) => a.item);
       if (!group.length) continue;
@@ -116,7 +116,7 @@ async function notifyExpiries(settings: AppSettings, now: Date) {
       const body =
         kind === 'expired'
           ? `Check and dispose of ${group.length === 1 ? 'it' : 'them'} safely: ${group.map((i) => i.name).join(', ')}`
-          : group.map((i) => `${i.name}: ${describeExpiry(i.expiryDate, now).toLowerCase()}`).join('\n');
+          : group.map((i) => `${i.name}: ${describeExpiry(usableUntil(i), now).toLowerCase()}`).join('\n');
       await showNotification(title, body, `${cfg.path}?filter=${kind === 'expired' ? 'expired' : 'expiring'}`).catch(() => undefined);
     }
   }

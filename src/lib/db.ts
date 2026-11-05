@@ -67,7 +67,7 @@ export interface Product {
   updatedAt?: string;
 }
 
-export type ItemSection = 'medicine' | 'grocery';
+export type ItemSection = 'medicine' | 'grocery' | 'care';
 /** Only `disposed` is stored intent; fresh, expiring and expired are derived from the expiry date. */
 type ItemStoredStatus = 'active' | 'disposed';
 
@@ -102,6 +102,9 @@ export interface Item {
   dosage?: string;
   /** Groceries only: pantry, fridge, freezer… */
   storage?: string;
+  /** Personal care: cosmetics go off a set time after opening (the open-jar "12M" symbol). */
+  openedDate?: string;
+  useWithinMonths?: number;
   notes?: string;
   images: ItemImage[];
   status: ItemStoredStatus;
@@ -129,6 +132,7 @@ export interface AppSettings {
   /** Days before expiry when a medicine counts as expiring soon. */
   medicineSoonDays?: number;
   groceriesSoonDays?: number;
+  careSoonDays?: number;
   expiryAlerts?: boolean;
   theme?: 'system' | 'light' | 'dark';
   lastBackupAt?: string;
@@ -197,6 +201,19 @@ class MyWarrantyDB extends Dexie {
       })
       // Prices are shown in rupees throughout.
       .upgrade((tx) => tx.table('products').toCollection().modify((p: Product) => void (p.currency = 'INR')));
+    // Personal care became its own section; items filed under the old grocery category move there.
+    this.version(4).stores({}).upgrade((tx) =>
+      tx
+        .table('items')
+        .where('section')
+        .equals('grocery')
+        .modify((i: Item) => {
+          if (i.category !== 'Personal care') return;
+          i.section = 'care';
+          i.category = undefined;
+          i.storage = undefined;
+        }),
+    );
   }
 }
 
@@ -245,6 +262,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   expiringSoonDays: 30,
   medicineSoonDays: 30,
   groceriesSoonDays: 3,
+  careSoonDays: 30,
   expiryAlerts: true,
   theme: 'system',
   autoBackup: true,

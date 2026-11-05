@@ -2,11 +2,11 @@
 
 import Link from 'next/link';
 import { addMonths, differenceInCalendarDays, format, startOfMonth } from 'date-fns';
-import { AlertTriangle, ArrowUpRight, Bell, CloudUpload, FileWarning, PackageOpen, Pill, ScanLine, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, Bell, CloudUpload, FileWarning, ScanLine, ShieldCheck } from 'lucide-react';
 import { motion } from 'motion/react';
 import { formatMoney, openAddPurchase, openItemDialog, useAllItems, useNow, useProducts, useSettings, type ItemView, type ProductView } from '@/lib/hooks';
-import { SECTIONS } from '@/lib/items';
-import { describeExpiry } from '@/lib/item-rules';
+import { SECTIONS, SECTION_LIST } from '@/lib/items';
+import { describeExpiry, usableUntil } from '@/lib/item-rules';
 import { SectionIcon } from '@/components/items/ItemsPage';
 import { parseDay, relativeDay } from '@/lib/warranty';
 import { PurchaseRow } from '@/components/warranties/PurchaseCard';
@@ -50,7 +50,7 @@ export default function HomePage() {
         <Onboarding />
       ) : (
         <>
-          <section aria-label="Your shelf" className="grid gap-3 sm:grid-cols-3">
+          <section aria-label="Your shelf" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <ShelfTile
               href="/purchases"
               icon={<ShieldCheck className="size-5" />}
@@ -63,22 +63,22 @@ export default function HomePage() {
               empty="Add your first purchase"
               hasAny={products.length > 0}
             />
-            {(['medicine', 'grocery'] as const).map((section) => {
+            {SECTION_LIST.map(({ section, path, tone, title, homeEmpty }) => {
               const list = activeItems.filter((i) => i.section === section);
               const bad = list.filter((i) => i.derived === 'expired').length;
               const warn = list.filter((i) => i.derived === 'expiring').length;
               return (
                 <ShelfTile
                   key={section}
-                  href={SECTIONS[section].path}
+                  href={path}
                   icon={<SectionIcon section={section} className="size-5" />}
-                  tone={section === 'medicine' ? 'bg-claimed-soft text-claimed' : 'bg-covered-soft text-covered'}
-                  title={SECTIONS[section].title}
+                  tone={tone}
+                  title={title}
                   count={list.length}
                   noun="in use"
                   warn={warn ? `${warn} expiring soon` : null}
                   bad={bad ? `${bad} expired` : null}
-                  empty={section === 'medicine' ? 'Add your medicines' : 'Add groceries and supplies'}
+                  empty={homeEmpty}
                   hasAny={items.some((i) => i.section === section)}
                 />
               );
@@ -92,10 +92,12 @@ export default function HomePage() {
             </section>
             <section>
               <SectionTitle>Quick actions</SectionTitle>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 <QuickAction icon={<ScanLine className="size-5" />} label="Scan a bill" onClick={() => openAddPurchase('scan')} />
-                <QuickAction icon={<Pill className="size-5" />} label="Add medicine" onClick={() => openItemDialog('medicine')} />
-                <QuickAction icon={<PackageOpen className="size-5" />} label="Add grocery" onClick={() => openItemDialog('grocery')} />
+                {SECTION_LIST.map(({ section, homeAddLabel }) => (
+                  <QuickAction key={section} icon={<SectionIcon section={section} className="size-5" />} label={homeAddLabel} onClick={() => openItemDialog(section)} />
+                ))}
+                <QuickAction icon={<Bell className="size-5" />} label="Reminders" href="/reminders" />
                 <QuickAction icon={<CloudUpload className="size-5" />} label="Back up" href="/settings#backup" />
               </div>
             </section>
@@ -269,16 +271,16 @@ function Attention({
   now: Date;
 }) {
   type Row = { key: string; href: string; name: string; text: string; icon: React.ReactNode; bad?: boolean };
-  const byExpiry = (a: ItemView, b: ItemView) => a.expiryDate.localeCompare(b.expiryDate);
+  const byExpiry = (a: ItemView, b: ItemView) => usableUntil(a).localeCompare(usableUntil(b));
   const rows: Row[] = [
     ...items.filter((i) => i.derived === 'expired').sort(byExpiry).map((i) => ({
       key: `i${i.id}`, href: `${SECTIONS[i.section].path}?item=${i.id}`, name: i.name, bad: true,
-      text: `${i.section === 'medicine' ? 'Medicine' : 'Grocery'}, ${describeExpiry(i.expiryDate, now).toLowerCase()}`,
+      text: `${SECTIONS[i.section].kind}, ${describeExpiry(usableUntil(i), now).toLowerCase()}`,
       icon: <AlertTriangle className="size-4 text-white" />,
     })),
     ...items.filter((i) => i.derived === 'expiring').sort(byExpiry).map((i) => ({
       key: `i${i.id}`, href: `${SECTIONS[i.section].path}?item=${i.id}`, name: i.name,
-      text: `${i.section === 'medicine' ? 'Medicine' : 'Grocery'}, ${describeExpiry(i.expiryDate, now).toLowerCase()}`,
+      text: `${SECTIONS[i.section].kind}, ${describeExpiry(usableUntil(i), now).toLowerCase()}`,
       icon: <SectionIcon section={i.section} className="size-4 text-expiring" />,
     })),
     ...expiring.map((p) => ({ key: `p${p.id}`, href: `/purchases/view?id=${p.id}`, name: p.name, text: `Warranty ends ${relativeDay(p.expiryDate, now)}`, icon: <ShieldCheck className="size-4 text-expiring" /> })),
@@ -330,7 +332,7 @@ function QuickAction({ icon, label, onClick, href }: { icon: React.ReactNode; la
 
 function Onboarding() {
   const steps = [
-    { title: 'Add what you own', body: 'A purchase with a warranty, a medicine or a grocery. Expiry dates are tracked for you.', action: <Button onClick={() => openItemDialog(null)}>Add something</Button> },
+    { title: 'Add what you own', body: 'A purchase with a warranty, a medicine, a grocery or a skincare product. Expiry dates are tracked for you.', action: <Button onClick={() => openItemDialog(null)}>Add something</Button> },
     { title: 'Connect Google Drive', body: 'Invoices, warranty cards and automatic backups are kept in your own Drive, so nothing is lost.', action: <Link href="/settings#drive"><Button variant="secondary">Set up Drive</Button></Link> },
     { title: 'Turn on alerts', body: 'Get a notification before a warranty ends or anything expires.', action: <Link href="/settings#notifications"><Button variant="secondary" icon={<Bell className="size-4" />}>Reminders</Button></Link> },
   ];
@@ -338,7 +340,7 @@ function Onboarding() {
     <div>
       <EmptyState
         icon={<ScanLine className="size-6" />}
-        title="Your warranties, medicines and groceries, in one place"
+        title="Your warranties, medicines, groceries and personal care, in one place"
         body="Everything stays on this device and is backed up to your own Google Drive. Nothing is kept on our servers."
         className="mb-8 border-solid bg-surface"
       />

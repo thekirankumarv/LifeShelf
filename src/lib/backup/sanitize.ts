@@ -149,7 +149,7 @@ export function sanitizeItem(v: unknown): Item | null {
   const id = Math.round(num(i.id, 0, Number.MAX_SAFE_INTEGER));
   return {
     ...(id > 0 ? { id } : {}),
-    section: oneOf(i.section, ['medicine', 'grocery'] as const, 'grocery'),
+    section: oneOf(i.section, ['medicine', 'grocery', 'care'] as const, 'grocery'),
     name,
     brand: optStr(i.brand, 200),
     category: optStr(i.category, 100),
@@ -163,6 +163,8 @@ export function sanitizeItem(v: unknown): Item | null {
     prescribedFor: optStr(i.prescribedFor, 200),
     dosage: optStr(i.dosage, 500),
     storage: optStr(i.storage, 100),
+    openedDate: optDay(i.openedDate),
+    useWithinMonths: Math.round(num(i.useWithinMonths, 0, 120)) || undefined,
     notes: optStr(i.notes, 5000),
     images: arr(i.images).map(sanitizeItemImage).filter((x): x is ItemImage => !!x).slice(0, 20),
     status: oneOf(i.status, ['active', 'disposed'] as const, 'active'),
@@ -194,6 +196,7 @@ export function sanitizeSettings(v: unknown): Partial<AppSettings> {
   if (s.expiringSoonDays !== undefined) out.expiringSoonDays = Math.round(num(s.expiringSoonDays, 1, 365));
   if (s.medicineSoonDays !== undefined) out.medicineSoonDays = Math.round(num(s.medicineSoonDays, 1, 365));
   if (s.groceriesSoonDays !== undefined) out.groceriesSoonDays = Math.round(num(s.groceriesSoonDays, 1, 365));
+  if (s.careSoonDays !== undefined) out.careSoonDays = Math.round(num(s.careSoonDays, 1, 365));
   if (typeof s.expiryAlerts === 'boolean') out.expiryAlerts = s.expiryAlerts;
   out.theme = oneOf(s.theme, ['system', 'light', 'dark'] as const, 'system');
   const folder = driveId(s.googleDriveFolderId);

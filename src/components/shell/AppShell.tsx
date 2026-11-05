@@ -3,30 +3,33 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { motion } from 'motion/react';
-import { Bell, CloudOff, House, PackageOpen, Pill, Plus, Settings, ShieldCheck } from 'lucide-react';
+import { Bell, CloudOff, House, Plus, Settings, ShieldCheck } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { formatDistanceToNowStrict } from 'date-fns';
 import { useAuth, googleSignIn } from '@/lib/google/auth';
 import { useBackupState } from '@/lib/backup/autobackup';
 import { openAddPurchase, openItemDialog, useAllItems, useOnline, usePendingUploadCount, useProducts, useSettings } from '@/lib/hooks';
 import { Button, cn } from '@/components/ui/primitives';
+import { SECTION_LIST } from '@/lib/items';
 import { ThemeCycleButton, ThemeSwitch } from '@/components/shell/InstallApp';
 import { toast } from '@/components/ui/overlay';
 
+const SECTION_NAV = SECTION_LIST.map((c) => ({ href: c.path, label: c.navLabel, short: c.short, icon: c.icon }));
 const NAV = [
   { href: '/', label: 'Home', icon: House },
   { href: '/purchases', label: 'Warranties', icon: ShieldCheck },
-  { href: '/medicines', label: 'Medicines', icon: Pill },
-  { href: '/groceries', label: 'Groceries', icon: PackageOpen },
+  ...SECTION_NAV,
   { href: '/reminders', label: 'Reminders', icon: Bell },
   { href: '/settings', label: 'Settings', icon: Settings },
 ];
-const MOBILE_TABS = NAV.slice(0, 4);
+// Phones: Home is the logo, so the bar holds every section around the add button.
+const MOBILE_TABS = [NAV[1], ...SECTION_NAV];
+const sectionAt = (path: string) => SECTION_LIST.find((c) => path.startsWith(c.path));
 
 /** Adds to the section on screen; elsewhere asks what is being added. */
 function openAdd(path: string) {
-  if (path.startsWith('/medicines')) return openItemDialog('medicine');
-  if (path.startsWith('/groceries')) return openItemDialog('grocery');
+  const here = sectionAt(path);
+  if (here) return openItemDialog(here.section);
   if (path.startsWith('/purchases')) return openAddPurchase();
   openItemDialog(null);
 }
@@ -38,10 +41,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const items = useAllItems();
   const badges: Record<string, { n: number; tone: 'warn' | 'bad' }> = {
     '/reminders': { n: products?.filter((p) => p.derived === 'expiring').length ?? 0, tone: 'warn' },
-    '/medicines': { n: items?.filter((i) => i.section === 'medicine' && i.derived === 'expired').length ?? 0, tone: 'bad' },
-    '/groceries': { n: items?.filter((i) => i.section === 'grocery' && i.derived === 'expired').length ?? 0, tone: 'bad' },
+    ...Object.fromEntries(
+      SECTION_LIST.map((c) => [c.path, { n: items?.filter((i) => i.section === c.section && i.derived === 'expired').length ?? 0, tone: 'bad' as const }]),
+    ),
   };
-  const addLabel = path.startsWith('/medicines') ? 'Add medicine' : path.startsWith('/groceries') ? 'Add item' : path.startsWith('/purchases') ? 'Add purchase' : 'Add';
+  const addLabel = sectionAt(path)?.addLabel ?? (path.startsWith('/purchases') ? 'Add purchase' : 'Add');
 
   return (
     <div className="min-h-dvh lg:pl-[248px]">

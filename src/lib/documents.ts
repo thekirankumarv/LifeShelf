@@ -220,7 +220,7 @@ async function uploadItemImage(itemId: number, imageId: string, blob: Blob, root
   }
   try {
     const layout = await ensureLayout(rootId);
-    const folder = owner.section === 'medicine' ? layout.medicinesId : layout.groceriesId;
+    const folder = layout.sectionIds[owner.section];
     const file = await uploadOnce(imageId, blob, image.name.startsWith(owner.name) ? image.name : `${owner.name} - ${image.name}`, folder, itemImageMeta(owner));
     await db.transaction('rw', db.items, db.pendingUploads, async () => {
       await patchItemImage(itemId, imageId, { driveFileId: file.id, webViewLink: safeDriveLink(file.webViewLink), syncState: 'synced' });

@@ -9,9 +9,7 @@ import {
   Check,
   CheckSquare,
   ImageIcon,
-  PackageOpen,
   Pencil,
-  Pill,
   Plus,
   Search,
   Trash2,
@@ -21,7 +19,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { ItemImage, ItemSection } from '@/lib/db';
 import { openItemDialog, useItems, useNow, useSettings, type ItemView } from '@/lib/hooks';
 import { SECTIONS, deleteItems, getItemImageBlob, quantityLabel, setDisposed, soonDaysFor } from '@/lib/items';
-import { ITEM_STATUS_LABEL, describeExpiry, type ItemStatus } from '@/lib/item-rules';
+import { ITEM_STATUS_LABEL, describeExpiry, usableUntil, type ItemStatus } from '@/lib/item-rules';
 import { DriveAuthError } from '@/lib/google/drive';
 import { Dialog, confirm, toast, usePreview } from '@/components/ui/overlay';
 import { Chip } from '@/components/warranties/PurchaseForm';
@@ -47,8 +45,10 @@ function ItemBadge({ status }: { status: ItemStatus }) {
   );
 }
 
-export const SectionIcon = ({ section, className }: { section: ItemSection; className?: string }) =>
-  section === 'medicine' ? <Pill className={className} /> : <PackageOpen className={className} />;
+export function SectionIcon({ section, className }: { section: ItemSection; className?: string }) {
+  const Icon = SECTIONS[section].icon;
+  return <Icon className={className} />;
+}
 
 export default function ItemsPage({ section }: { section: ItemSection }) {
   const cfg = SECTIONS[section];
@@ -93,9 +93,16 @@ export default function ItemsPage({ section }: { section: ItemSection }) {
       .sort((a, b) => {
         if (sort === 'name') return a.name.localeCompare(b.name);
         if (sort === 'added') return (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
-        return rank[a.derived] - rank[b.derived] || a.expiryDate.localeCompare(b.expiryDate);
+        return rank[a.derived] - rank[b.derived] || usableUntil(a).localeCompare(usableUntil(b));
       });
   }, [items, filter, category, q, sort]);
+
+  // Only categories in use, in the section's order, so the row stays short.
+  const usedCategories = useMemo(() => {
+    const n = new Map<string, number>();
+    items?.forEach((i) => i.category && n.set(i.category, (n.get(i.category) ?? 0) + 1));
+    return [...cfg.categories, ...[...n.keys()].filter((c) => !cfg.categories.includes(c))].filter((c) => n.has(c)).map((c) => [c, n.get(c)!] as const);
+  }, [items, cfg.categories]);
 
   const expired = items?.filter((i) => i.derived === 'expired') ?? [];
   const toggle = (id: number) =>
@@ -125,7 +132,7 @@ export default function ItemsPage({ section }: { section: ItemSection }) {
       <PageHeader
         title={cfg.title}
         subtitle={items ? `${counts.active} in use${counts.disposed ? `, ${counts.disposed} disposed` : ''}. Alerts ${soonDaysFor(settings, section)} days before expiry.` : ' '}
-        actions={<Button icon={<Plus className="size-4" />} onClick={() => openItemDialog(section)}>{section === 'medicine' ? 'Add medicine' : 'Add item'}</Button>}
+        actions={<Button icon={<Plus className="size-4" />} onClick={() => openItemDialog(section)}>{cfg.addLabel}</Button>}
       />
 
       {expired.length > 0 && filter !== 'disposed' && (
@@ -138,7 +145,7 @@ export default function ItemsPage({ section }: { section: ItemSection }) {
               {expired.length} {expired.length === 1 ? cfg.noun : cfg.nounPlural} expired
             </div>
             <p className="text-sm text-ink-2">
-              {section === 'medicine' ? 'Don’t use expired medicine. Dispose of it safely, then mark it as disposed.' : 'Check them, throw out what has gone off, and mark them as disposed.'}
+              {cfg.expiredBanner}
             </p>
           </div>
           <div className="flex shrink-0 gap-2">
@@ -159,10 +166,6 @@ export default function ItemsPage({ section }: { section: ItemSection }) {
             <Search className="pointer-events-none absolute top-1/2 left-3.5 size-[18px] -translate-y-1/2 text-muted" />
             <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${cfg.nounPlural}`} className="pl-10" aria-label={`Search ${cfg.nounPlural}`} />
           </div>
-          <Select aria-label={cfg.categoryLabel} value={category} onChange={(e) => setCategory(e.target.value)} className="hidden w-48 sm:block">
-            <option value="">Every {cfg.categoryLabel.toLowerCase()}</option>
-            {cfg.categories.map((c) => <option key={c}>{c}</option>)}
-          </Select>
           <Select aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="hidden w-44 md:block">
             <option value="expiry">Expiring first</option>
             <option value="name">Name</option>
@@ -180,6 +183,17 @@ export default function ItemsPage({ section }: { section: ItemSection }) {
             </Chip>
           ))}
         </div>
+        {usedCategories.length > 1 && (
+          <div className="no-scrollbar -mx-1 mt-2 flex gap-2 overflow-x-auto px-1" role="radiogroup" aria-label={cfg.categoryLabel}>
+            <Chip active={!category} onClick={() => setCategory('')}>Every {cfg.categoryLabel.toLowerCase()}</Chip>
+            {usedCategories.map(([c, n]) => (
+              <Chip key={c} active={category === c} onClick={() => setCategory(category === c ? '' : c)}>
+                {c}
+                <span className="ml-1.5 opacity-60 tabular">{n}</span>
+              </Chip>
+            ))}
+          </div>
+        )}
       </div>
 
       {!items ? null : items.length === 0 ? (
@@ -187,7 +201,7 @@ export default function ItemsPage({ section }: { section: ItemSection }) {
           icon={<SectionIcon section={section} className="size-6" />}
           title={`No ${cfg.nounPlural} yet`}
           body={cfg.empty}
-          action={<Button onClick={() => openItemDialog(section)}>{section === 'medicine' ? 'Add medicine' : 'Add item'}</Button>}
+          action={<Button onClick={() => openItemDialog(section)}>{cfg.addLabel}</Button>}
         />
       ) : results.length === 0 ? (
         <EmptyState icon={<Search className="size-6" />} title="Nothing here" body="Try another filter or search." />
@@ -246,7 +260,7 @@ function ItemCard({ item, now, selecting, selected, onClick }: { item: ItemView;
         </span>
         <span className="mt-1.5 flex items-center justify-between gap-2">
           <span className={cn('truncate text-[13px] font-medium tabular', TONE[item.derived].text)}>
-            {item.derived === 'disposed' ? `Disposed ${item.disposedAt ? format(parseISO(item.disposedAt), 'MMM d') : ''}` : describeExpiry(item.expiryDate, now)}
+            {item.derived === 'disposed' ? `Disposed ${item.disposedAt ? format(parseISO(item.disposedAt), 'MMM d') : ''}` : describeExpiry(usableUntil(item), now)}
           </span>
           <ItemBadge status={item.derived} />
         </span>
@@ -273,16 +287,21 @@ function ItemDetail({
   const cfg = SECTIONS[item.section];
   const expired = item.derived === 'expired';
   const day = (d?: string) => (d ? format(parseISO(d), 'MMMM d, yyyy') : null);
+  const until = usableUntil(item);
   const rows: [string, ReactNode][] = [
     ['Expires', day(item.expiryDate)],
+    ...(cfg.fields.opened
+      ? ([['Opened', day(item.openedDate)], ['Use within', item.useWithinMonths ? `${item.useWithinMonths} months of opening` : null]] as [string, ReactNode][])
+      : []),
     ['Manufactured', day(item.manufactureDate)],
     ['Bought', day(item.purchaseDate)],
     ['Quantity', quantityLabel(item.quantity, item.unit)],
     [cfg.categoryLabel, item.category],
-    [item.section === 'medicine' ? 'Manufacturer' : 'Brand', item.brand],
-    ...(item.section === 'medicine'
+    [cfg.brandLabel, item.brand],
+    ...(cfg.fields.medical
       ? ([['Strength', item.strength], ['Batch', item.batchNumber], ['Prescribed for', item.prescribedFor], ['Dosage', item.dosage]] as [string, ReactNode][])
-      : ([['Kept in', item.storage]] as [string, ReactNode][])),
+      : []),
+    ...(cfg.fields.storage ? ([['Kept in', item.storage]] as [string, ReactNode][]) : []),
   ];
 
   return (
@@ -306,14 +325,14 @@ function ItemDetail({
       <div className="flex flex-col gap-5">
         <div className={cn('rounded-2xl px-5 py-4', expired ? 'bg-expired text-white' : item.derived === 'expiring' ? 'bg-expiring-soft' : item.derived === 'disposed' ? 'bg-surface-2' : 'bg-covered-soft')}>
           <div className={cn('font-display text-2xl font-semibold tracking-tight', !expired && TONE[item.derived].text)}>
-            {item.derived === 'disposed' ? 'Disposed' : describeExpiry(item.expiryDate, now)}
+            {item.derived === 'disposed' ? 'Disposed' : describeExpiry(until, now)}
           </div>
           <p className={cn('mt-0.5 text-sm', expired ? 'text-white/85' : 'text-ink-2')}>
             {expired
-              ? item.section === 'medicine' ? 'Do not use. Dispose of it safely, for example at a pharmacy take-back point.' : 'Check it before use and throw it out if it has gone off.'
+              ? cfg.expiredAdvice
               : item.derived === 'disposed'
                 ? `Marked disposed${item.disposedAt ? ` on ${format(parseISO(item.disposedAt), 'MMM d, yyyy')}` : ''}.`
-                : `Use by ${day(item.expiryDate)}.`}
+                : `Use by ${day(until)}${until !== item.expiryDate ? ', counted from when you opened it' : ''}.`}
           </p>
         </div>
 
@@ -428,7 +447,7 @@ function DeleteChecklist({ items, onClose, onDone }: { items: ItemView[] | null;
                 />
                 <span className="min-w-0 flex-1">
                   <span className={cn('block truncate text-sm font-medium', !on && 'text-muted line-through')}>{i.name}</span>
-                  <span className="block text-xs text-muted">{ITEM_STATUS_LABEL[i.derived]}, {i.derived === 'expired' ? 'expired' : 'expires'} {format(parseISO(i.expiryDate), 'MMM d, yyyy')}</span>
+                  <span className="block text-xs text-muted">{ITEM_STATUS_LABEL[i.derived]}, {i.derived === 'expired' ? 'expired' : 'expires'} {format(parseISO(usableUntil(i)), 'MMM d, yyyy')}</span>
                 </span>
               </label>
             </li>

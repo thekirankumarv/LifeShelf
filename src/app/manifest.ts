@@ -24,6 +24,7 @@ export default function manifest(): MetadataRoute.Manifest {
       { name: 'Scan a bill', url: '/?add=scan', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
       { name: 'Medicines', url: '/medicines', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
       { name: 'Groceries & Household', short_name: 'Groceries', url: '/groceries', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
+      { name: 'Personal care', short_name: 'Care', url: '/personal-care', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
     ],
     // Shown in Android/desktop Chrome's richer install sheet.
     screenshots: [

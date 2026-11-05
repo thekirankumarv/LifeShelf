@@ -1,12 +1,12 @@
 'use client';
 
 import { format } from 'date-fns';
-import { Camera, Images, PackageOpen, Pill, ShieldCheck, X } from 'lucide-react';
+import { Camera, Images, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { db, type Item, type ItemSection } from '@/lib/db';
 import { closeItemDialog, openAddPurchase, openItemDialog, useItemDialog } from '@/lib/hooks';
-import { SECTIONS, STORAGE_PLACES, addItemImages, removeItemImage, saveItem } from '@/lib/items';
+import { SECTIONS, SECTION_LIST, STORAGE_PLACES, addItemImages, removeItemImage, saveItem } from '@/lib/items';
 import { itemErrors } from '@/lib/item-rules';
 import { syncPendingUploads } from '@/lib/documents';
 import { IMAGE_ACCEPT, fileProblem, withMime } from '@/lib/files';
@@ -27,6 +27,8 @@ interface ItemDraft {
   prescribedFor: string;
   dosage: string;
   storage: string;
+  openedDate: string;
+  useWithinMonths: string;
   notes: string;
 }
 
@@ -45,7 +47,9 @@ const emptyDraft = (section: ItemSection): ItemDraft => ({
   batchNumber: '',
   prescribedFor: '',
   dosage: '',
-  storage: section === 'grocery' ? 'Pantry' : '',
+  storage: SECTIONS[section].fields.storage ? 'Pantry' : '',
+  openedDate: '',
+  useWithinMonths: '',
   notes: '',
 });
 
@@ -63,10 +67,21 @@ const fromItem = (i: Item): ItemDraft => ({
   prescribedFor: i.prescribedFor ?? '',
   dosage: i.dosage ?? '',
   storage: i.storage ?? '',
+  openedDate: i.openedDate ?? '',
+  useWithinMonths: i.useWithinMonths ? String(i.useWithinMonths) : '',
   notes: i.notes ?? '',
 });
 
 const opt = (s: string) => s.trim() || undefined;
+
+const checkable = (d: ItemDraft, opened = true) => ({
+  ...d,
+  quantity: Number(d.quantity),
+  purchaseDate: d.purchaseDate || undefined,
+  manufactureDate: d.manufactureDate || undefined,
+  openedDate: opened ? d.openedDate || undefined : undefined,
+  useWithinMonths: opened && d.useWithinMonths ? Number(d.useWithinMonths) : undefined,
+});
 
 // Android can kill the page while the camera app is open; the form comes back from here on reload.
 const DRAFT_KEY = 'mw.itemDraft';
@@ -106,8 +121,7 @@ function AddChooser() {
   };
   const options: { key: 'warranty' | ItemSection; icon: ReactNode; title: string; body: string; tone: string }[] = [
     { key: 'warranty', icon: <ShieldCheck className="size-5" />, title: 'Purchase with warranty', body: 'Appliances, electronics, vehicles. Scan the bill to fill it in.', tone: 'bg-extended-soft text-extended' },
-    { key: 'medicine', icon: <Pill className="size-5" />, title: 'Medicine', body: 'Tablets, syrups, ointments. Get told before they expire.', tone: 'bg-claimed-soft text-claimed' },
-    { key: 'grocery', icon: <PackageOpen className="size-5" />, title: 'Grocery or household item', body: 'Food, supplies, cleaning products. Use them while they are good.', tone: 'bg-covered-soft text-covered' },
+    ...SECTION_LIST.map(({ section, icon: Icon, kind, chooserBody, tone }) => ({ key: section, icon: <Icon className="size-5" />, title: kind, body: chooserBody, tone })),
   ];
   return (
     <Dialog open onClose={closeItemDialog} title="What are you adding?" size="md">
@@ -136,7 +150,7 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
     const saved = readSaved();
     return saved && saved.section === section && saved.editId === editId ? saved.draft : null;
   });
-  const [draft, setDraft] = useState<ItemDraft>(() => restored ?? emptyDraft(section));
+  const [draft, setDraft] = useState<ItemDraft>(() => ({ ...emptyDraft(section), ...restored }));
   const [existing, setExisting] = useState<Item | null>(null);
   const [staged, setStaged] = useState<File[]>([]);
   const [showErrors, setShowErrors] = useState(false);
@@ -168,7 +182,7 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
 
   const set = <K extends keyof ItemDraft>(k: K, v: ItemDraft[K]) => setDraft((d) => ({ ...d, [k]: v }));
   const errors = showErrors
-    ? itemErrors({ ...draft, quantity: Number(draft.quantity), purchaseDate: draft.purchaseDate || undefined, manufactureDate: draft.manufactureDate || undefined })
+    ? itemErrors(checkable(draft))
     : {};
   const err = (k: string) => (errors[k] ? <span className="text-expired">{errors[k]}</span> : undefined);
 
@@ -181,7 +195,7 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
 
   const save = async () => {
     const quantity = Number(draft.quantity);
-    const problems = itemErrors({ ...draft, quantity, purchaseDate: draft.purchaseDate || undefined, manufactureDate: draft.manufactureDate || undefined });
+    const problems = itemErrors(checkable(draft, cfg.fields.opened));
     if (Object.keys(problems).length) return setShowErrors(true);
     setSaving(true);
     try {
@@ -195,11 +209,13 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
         expiryDate: draft.expiryDate,
         quantity,
         unit: opt(draft.unit),
-        strength: section === 'medicine' ? opt(draft.strength) : undefined,
-        batchNumber: section === 'medicine' ? opt(draft.batchNumber) : undefined,
-        prescribedFor: section === 'medicine' ? opt(draft.prescribedFor) : undefined,
-        dosage: section === 'medicine' ? opt(draft.dosage) : undefined,
-        storage: section === 'grocery' ? opt(draft.storage) : undefined,
+        strength: cfg.fields.medical ? opt(draft.strength) : undefined,
+        batchNumber: cfg.fields.medical ? opt(draft.batchNumber) : undefined,
+        prescribedFor: cfg.fields.medical ? opt(draft.prescribedFor) : undefined,
+        dosage: cfg.fields.medical ? opt(draft.dosage) : undefined,
+        storage: cfg.fields.storage ? opt(draft.storage) : undefined,
+        openedDate: cfg.fields.opened ? opt(draft.openedDate) : undefined,
+        useWithinMonths: cfg.fields.opened && draft.useWithinMonths ? Number(draft.useWithinMonths) : undefined,
         notes: opt(draft.notes),
       };
       const id = await saveItem(fields, editId);
@@ -216,31 +232,31 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
     }
   };
 
-  const isMed = section === 'medicine';
+  const isMed = !!cfg.fields.medical;
 
   return (
     <Dialog
       open
       onClose={saving ? () => undefined : closeItemDialog}
       size="lg"
-      title={editId ? `Edit ${existing?.name ?? cfg.noun}` : isMed ? 'Add medicine' : 'Add grocery or household item'}
-      description={editId ? undefined : isMed ? 'You will be told before it expires, and when it does.' : 'Track it so it gets used before it goes off.'}
+      title={editId ? `Edit ${existing?.name ?? cfg.noun}` : cfg.addTitle}
+      description={editId ? undefined : cfg.addHint}
       footer={
         <>
           <Button variant="ghost" onClick={closeItemDialog} disabled={saving}>Cancel</Button>
-          <Button onClick={save} loading={saving}>{editId ? 'Save changes' : isMed ? 'Save medicine' : 'Save item'}</Button>
+          <Button onClick={save} loading={saving}>{editId ? 'Save changes' : isMed ? 'Save medicine' : `Save ${cfg.noun}`}</Button>
         </>
       }
     >
       {/* Locks every field and photo button while saving. */}
       <fieldset disabled={saving} className="contents">
       <div className="flex flex-col gap-7">
-        <Group title={isMed ? 'Medicine' : 'Item'}>
+        <Group title={cfg.kind}>
           <Field label="Name" hint={err('name')}>
-            {(id) => <Input id={id} autoFocus value={draft.name} onChange={(e) => set('name', e.target.value)} placeholder={isMed ? 'e.g. Paracetamol' : 'e.g. Basmati rice'} aria-invalid={!!errors.name} />}
+            {(id) => <Input id={id} autoFocus value={draft.name} onChange={(e) => set('name', e.target.value)} placeholder={isMed ? 'e.g. Paracetamol' : cfg.fields.opened ? 'e.g. Vitamin C face serum' : 'e.g. Basmati rice'} aria-invalid={!!errors.name} />}
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label={isMed ? 'Manufacturer' : 'Brand'}>
+            <Field label={cfg.brandLabel}>
               {(id) => <Input id={id} value={draft.brand} onChange={(e) => set('brand', e.target.value)} />}
             </Field>
             <Field label={cfg.categoryLabel}>
@@ -257,7 +273,7 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
               <Field label="Strength">{(id) => <Input id={id} value={draft.strength} onChange={(e) => set('strength', e.target.value)} placeholder="e.g. 500 mg" />}</Field>
               <Field label="Batch number">{(id) => <Input id={id} value={draft.batchNumber} onChange={(e) => set('batchNumber', e.target.value)} />}</Field>
             </div>
-          ) : (
+          ) : cfg.fields.storage && (
             <Field label="Kept in">
               {(id) => (
                 <Select id={id} value={draft.storage} onChange={(e) => set('storage', e.target.value)}>
@@ -296,6 +312,24 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
             </Field>
           </div>
         </Group>
+
+        {cfg.fields.opened && (
+          <Group title="After opening">
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Opened on" hint={err('openedDate')}>
+                {(id) => <Input id={id} type="date" value={draft.openedDate} max={today()} onChange={(e) => set('openedDate', e.target.value)} aria-invalid={!!errors.openedDate} />}
+              </Field>
+              <Field label="Use within" hint={err('useWithinMonths') ?? 'Months, from the open-jar symbol, e.g. 12M.'}>
+                {(id) => (
+                  <Select id={id} value={draft.useWithinMonths} onChange={(e) => set('useWithinMonths', e.target.value)} aria-invalid={!!errors.useWithinMonths}>
+                    <option value="">Not set</option>
+                    {[3, 6, 9, 12, 18, 24, 36].map((m) => <option key={m} value={m}>{m} months</option>)}
+                  </Select>
+                )}
+              </Field>
+            </div>
+          </Group>
+        )}
 
         <Group title="Photos">
           <div className="flex flex-wrap gap-2">

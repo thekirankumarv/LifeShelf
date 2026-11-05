@@ -1,6 +1,6 @@
 # LifeShelf
 
-Keep track of what you own and when it runs out. LifeShelf brings warranties, medicines and groceries into one place, tells you before anything expires, and keeps your data in your own browser and Google Drive.
+Keep track of what you own and when it runs out. LifeShelf brings warranties, medicines, groceries and personal care into one place, tells you before anything expires, and keeps your data in your own browser and Google Drive.
 
 **Live demo:** [lifeshelf-app.vercel.app](https://lifeshelf-app.vercel.app)
 
@@ -15,11 +15,14 @@ Keep track of what you own and when it runs out. LifeShelf brings warranties, me
 - Customer care numbers, service centres, warranty terms, claim history and extended warranties.
 - Reminders before coverage ends: several per purchase, at custom times, with optional repeats.
 
-**Medicines** and **Groceries & Household**
-- Two independent sections, each with its own fields:
+**Medicines**, **Groceries & Household** and **Personal care**
+- Independent sections, each with its own fields:
   - Medicines: strength, form, batch number, dosage, prescribed for.
   - Groceries: category and where the item is kept.
-- Both record manufacturing, purchase and expiry dates, quantity and unit, and optional photos from the camera or gallery.
+  - Personal care: when it was opened and how many months it lasts after opening (the open-jar "12M" symbol). It expires on whichever comes first.
+- Each section is one entry in `SECTIONS` (`src/lib/items.ts`); adding another is mostly config.
+- Lists filter by category with chips.
+- All record manufacturing, purchase and expiry dates, quantity and unit, and optional photos from the camera or gallery.
 - Items turn amber as they near expiry and red once they expire. Each section shows an expired banner, and Home and the navigation show counts.
 - Notifications when an item enters its warning window and again when it expires.
 - Mark items as disposed, one at a time or all expired at once. Disposed items move to their own list and can be brought back.
@@ -101,6 +104,7 @@ src/
   app/                    Pages
     medicines/            Medicines section
     groceries/            Groceries & Household section
+    personal-care/        Personal care section
     purchases/            Warranties list and purchase detail
     reminders/  settings/
   components/
