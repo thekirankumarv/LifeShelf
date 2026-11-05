@@ -158,6 +158,8 @@ export function sanitizeItem(v: unknown): Item | null {
     expiryDate,
     quantity: num(i.quantity, 0, 1e6) || 1,
     unit: optStr(i.unit, 40),
+    packSize: num(i.packSize, 0, 1e6) || undefined,
+    packUnit: optStr(i.packUnit, 20),
     strength: optStr(i.strength, 100),
     batchNumber: optStr(i.batchNumber, 100),
     prescribedFor: optStr(i.prescribedFor, 200),

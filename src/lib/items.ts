@@ -140,6 +140,10 @@ export const SECTIONS: Record<ItemSection, SectionConfig> = {
 export const SECTION_LIST = Object.values(SECTIONS);
 
 /** "1 bottle", "15 tablets", "200 g". */
+export const PACK_UNITS = ['ml', 'L', 'g', 'kg', 'mg'];
+
+export const packLabel = (i: { packSize?: number; packUnit?: string }) => (i.packSize ? `${i.packSize} ${i.packUnit ?? ''}`.trim() : undefined);
+
 export function quantityLabel(quantity: number, unit?: string) {
   if (!unit) return String(quantity);
   const singular = quantity === 1 && /[^s]s$/.test(unit) ? unit.replace(/(x)es$|s$/, '$1') : unit;

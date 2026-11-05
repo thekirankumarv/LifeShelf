@@ -95,6 +95,8 @@ export interface Item {
   expiryDate: string;
   quantity: number;
   unit?: string;
+  packSize?: number;
+  packUnit?: string;
   /** Medicines only. */
   strength?: string;
   batchNumber?: string;

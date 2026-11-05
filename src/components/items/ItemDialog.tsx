@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { db, type Item, type ItemSection } from '@/lib/db';
 import { closeItemDialog, openAddPurchase, openItemDialog, useItemDialog, useItems } from '@/lib/hooks';
-import { SECTIONS, SECTION_LIST, STORAGE_PLACES, addItemImages, removeItemImage, saveItem } from '@/lib/items';
+import { PACK_UNITS, SECTIONS, SECTION_LIST, STORAGE_PLACES, addItemImages, removeItemImage, saveItem } from '@/lib/items';
 import { itemErrors } from '@/lib/item-rules';
 import { syncPendingUploads } from '@/lib/documents';
 import { IMAGE_ACCEPT, fileProblem, withMime } from '@/lib/files';
@@ -22,6 +22,8 @@ interface ItemDraft {
   expiryDate: string;
   quantity: string;
   unit: string;
+  packSize: string;
+  packUnit: string;
   strength: string;
   batchNumber: string;
   prescribedFor: string;
@@ -41,6 +43,8 @@ const emptyDraft = (section: ItemSection): ItemDraft => ({
   expiryDate: '',
   quantity: '1',
   unit: SECTIONS[section].units[0],
+  packSize: '',
+  packUnit: 'ml',
   strength: '',
   batchNumber: '',
   prescribedFor: '',
@@ -58,6 +62,8 @@ const fromItem = (i: Item): ItemDraft => ({
   expiryDate: i.expiryDate,
   quantity: String(i.quantity),
   unit: i.unit ?? '',
+  packSize: i.packSize ? String(i.packSize) : '',
+  packUnit: i.packUnit ?? 'ml',
   strength: i.strength ?? '',
   batchNumber: i.batchNumber ?? '',
   prescribedFor: i.prescribedFor ?? '',
@@ -203,6 +209,8 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
         expiryDate: draft.expiryDate,
         quantity,
         unit: opt(draft.unit),
+        packSize: Number(draft.packSize) || undefined,
+        packUnit: Number(draft.packSize) ? draft.packUnit : undefined,
         strength: cfg.fields.medical ? opt(draft.strength) : undefined,
         batchNumber: cfg.fields.medical ? opt(draft.batchNumber) : undefined,
         prescribedFor: cfg.fields.medical ? opt(draft.prescribedFor) : undefined,
@@ -287,6 +295,16 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
               {(id) => (
                 <Select id={id} value={draft.unit} onChange={(e) => set('unit', e.target.value)}>
                   {[...new Set([draft.unit, ...cfg.units])].filter(Boolean).map((u) => <option key={u}>{u}</option>)}
+                </Select>
+              )}
+            </Field>
+            <Field label="Size of each" hint="Optional">
+              {(id) => <Input id={id} inputMode="decimal" value={draft.packSize} onChange={(e) => set('packSize', e.target.value.replace(/[^\d.]/g, ''))} placeholder="e.g. 500" className="tabular" />}
+            </Field>
+            <Field label="Size unit">
+              {(id) => (
+                <Select id={id} value={draft.packUnit} onChange={(e) => set('packUnit', e.target.value)}>
+                  {PACK_UNITS.map((u) => <option key={u}>{u}</option>)}
                 </Select>
               )}
             </Field>

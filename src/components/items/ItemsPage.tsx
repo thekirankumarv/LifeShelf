@@ -18,7 +18,7 @@ import {
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { ItemImage, ItemSection } from '@/lib/db';
 import { openItemDialog, useItems, useNow, useSettings, type ItemView } from '@/lib/hooks';
-import { SECTIONS, deleteItems, getItemImageBlob, quantityLabel, setDisposed, soonDaysFor } from '@/lib/items';
+import { SECTIONS, deleteItems, getItemImageBlob, packLabel, quantityLabel, setDisposed, soonDaysFor } from '@/lib/items';
 import { ITEM_STATUS_LABEL, describeExpiry, type ItemStatus } from '@/lib/item-rules';
 import { DriveAuthError } from '@/lib/google/drive';
 import { Dialog, closeDialogThen, confirm, toast, usePreview } from '@/components/ui/overlay';
@@ -257,7 +257,7 @@ function ItemCard({ item, now, selecting, selected, onClick }: { item: ItemView;
       <span className="min-w-0 flex-1">
         <span className="block truncate font-medium">{item.name}</span>
         <span className="mt-0.5 block truncate text-[13px] text-muted">
-          {[item.strength, item.brand, quantityLabel(item.quantity, item.unit)].filter(Boolean).join(', ')}
+          {[item.strength, item.brand, quantityLabel(item.quantity, item.unit), packLabel(item)].filter(Boolean).join(', ')}
         </span>
         <span className="mt-1.5 flex items-center justify-between gap-2">
           <span className={cn('truncate text-[13px] font-medium tabular', TONE[item.derived].text)}>
@@ -293,6 +293,7 @@ function ItemDetail({
     ['Manufactured', day(item.manufactureDate)],
     ['Bought', day(item.purchaseDate)],
     ['Quantity', quantityLabel(item.quantity, item.unit)],
+    ['Size', packLabel(item)],
     [cfg.categoryLabel, item.category],
     [cfg.brandLabel, item.brand],
     ...(cfg.fields.medical
