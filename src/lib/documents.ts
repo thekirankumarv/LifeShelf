@@ -12,7 +12,9 @@ import {
   renameDriveFile,
   updateDriveFile,
   replaceDriveFile,
+  listDriveFiles,
   uploadFileToDrive,
+  type DriveMeta,
 } from '@/lib/google/drive';
 import { getAccessToken } from '@/lib/google/auth';
 import { safeDriveLink } from '@/lib/backup/sanitize';
@@ -117,9 +119,21 @@ let syncing: Promise<SyncResult> | null = null;
 type SyncResult = { uploaded: number; failed: number; blocked?: 'offline' | 'auth' | 'no-folder' };
 
 export function syncPendingUploads(): Promise<SyncResult> {
-  syncing ??= runUploads().finally(() => (syncing = null));
+  // The Web Lock stops the installed app and a browser tab from uploading the same file at once.
+  syncing ??= lockedUploads().finally(() => (syncing = null));
   return syncing;
 }
+
+/**
+ * Uploads once per local id: each file is tagged with it, so an upload that finished but was never recorded
+ * (page closed mid-sync) is picked up instead of sent again.
+ */
+async function uploadOnce(id: string, blob: Blob, name: string, folderId: string, meta: DriveMeta) {
+  const [prior] = await listDriveFiles(`'${folderId}' in parents and appProperties has { key='uploadId' and value='${id}' } and trashed = false`);
+  return prior ?? uploadFileToDrive(blob, name, folderId, { ...meta, appProperties: { ...meta.appProperties, uploadId: id } });
+}
+
+const lockedUploads = async (): Promise<SyncResult> => (navigator.locks ? navigator.locks.request('mw-uploads', runUploads) : runUploads());
 
 async function runUploads(): Promise<SyncResult> {
   const result: SyncResult = { uploaded: 0, failed: 0 };
@@ -149,7 +163,7 @@ async function runUploads(): Promise<SyncResult> {
     }
     try {
       const toFolder = async () =>
-        uploadFileToDrive(item.blob, doc.name, await ensureProductFolder(product, rootId), documentMeta(product, doc.type));
+        uploadOnce(doc.id, item.blob, doc.name, await ensureProductFolder(product, rootId), documentMeta(product, doc.type));
       let file;
       try {
         file = item.replaceFileId ? await replaceDriveFile(item.replaceFileId, item.blob) : await toFolder();
@@ -207,7 +221,7 @@ async function uploadItemImage(itemId: number, imageId: string, blob: Blob, root
   try {
     const layout = await ensureLayout(rootId);
     const folder = owner.section === 'medicine' ? layout.medicinesId : layout.groceriesId;
-    const file = await uploadFileToDrive(blob, image.name.startsWith(owner.name) ? image.name : `${owner.name} - ${image.name}`, folder, itemImageMeta(owner));
+    const file = await uploadOnce(imageId, blob, image.name.startsWith(owner.name) ? image.name : `${owner.name} - ${image.name}`, folder, itemImageMeta(owner));
     await db.transaction('rw', db.items, db.pendingUploads, async () => {
       await patchItemImage(itemId, imageId, { driveFileId: file.id, webViewLink: safeDriveLink(file.webViewLink), syncState: 'synced' });
       await db.pendingUploads.delete(imageId);
