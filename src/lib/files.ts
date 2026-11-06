@@ -70,4 +70,27 @@ export async function toJpeg(file: Blob, maxEdge = 1600, quality = 0.85): Promis
   }
 }
 
+/**
+ * Draws a PDF's first page as a JPEG. Mobile browsers (Android Chrome) have no inline PDF viewer,
+ * so an <iframe> shows a broken-file icon there. pdf.js loads only when needed.
+ */
+export async function pdfToJpeg(file: Blob, width = 1200): Promise<Blob | null> {
+  try {
+    const pdfjs = await import('pdfjs-dist');
+    pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    // ponytail: first page only; bills are usually one page and the original file stays attached.
+    const page = await doc.getPage(1);
+    const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    await page.render({ canvas, viewport, background: '#fff' }).promise;
+    void doc.loadingTask.destroy();
+    return await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+  } catch {
+    return null;
+  }
+}
+
 export const formatName = (name: string) => ext(name).toUpperCase() || 'This';

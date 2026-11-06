@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Button, IconButton, cn } from '@/components/ui/primitives';
-import { isImage, isPdf, toJpeg } from '@/lib/files';
+import { isImage, isPdf, pdfToJpeg, toJpeg } from '@/lib/files';
 
 // Each open dialog adds a history entry so the back gesture closes it.
 const DIALOG_KEY = '__dialog';
@@ -250,7 +250,11 @@ export function usePreview(blob: Blob | null, name = ''): Preview {
     if (!blob) done(null, 'loading');
     else if (isImage({ type: blob.type, name })) void toJpeg(blob, 2400, 0.9).then((j) => done(j, 'image'));
     // Files are re-labelled with an inert type, so a renamed HTML file can never run as a page on this origin.
-    else if (isPdf({ type: blob.type, name })) done(new Blob([blob], { type: 'application/pdf' }), 'pdf');
+    else if (isPdf({ type: blob.type, name })) {
+      // No built-in PDF viewer (Android Chrome): draw the pages as an image instead of a broken iframe.
+      if (navigator.pdfViewerEnabled === false) void pdfToJpeg(blob).then((j) => done(j, 'image'));
+      else done(new Blob([blob], { type: 'application/pdf' }), 'pdf');
+    }
     else if (blob.type === 'text/plain' || blob.type === 'text/csv') done(new Blob([blob], { type: 'text/plain;charset=utf-8' }), 'text');
     else done(null, 'none');
     return () => {
