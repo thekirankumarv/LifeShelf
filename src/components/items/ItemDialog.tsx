@@ -1,13 +1,13 @@
 'use client';
 
-import { addMonths, format, parseISO } from 'date-fns';
+import { format } from 'date-fns';
 import { Camera, Images, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { db, type Item, type ItemSection } from '@/lib/db';
 import { closeItemDialog, openAddPurchase, openItemDialog, useItemDialog, useItems } from '@/lib/hooks';
 import { PACK_UNITS, SECTIONS, SECTION_LIST, STORAGE_PLACES, addItemImages, removeItemImage, saveItem } from '@/lib/items';
-import { itemErrors } from '@/lib/item-rules';
+import { bestBeforeExpiry, itemErrors } from '@/lib/item-rules';
 import { syncPendingUploads } from '@/lib/documents';
 import { IMAGE_ACCEPT, fileProblem, withMime } from '@/lib/files';
 import { Dialog, closeDialogThen, toast, usePreview } from '@/components/ui/overlay';
@@ -184,7 +184,7 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
   const set = <K extends keyof ItemDraft>(k: K, v: ItemDraft[K]) => setDraft((d) => ({ ...d, [k]: v }));
   const [bestBefore, setBestBefore] = useState('');
   const fillExpiry = (months: string, made: string) => {
-    if (Number(months) > 0 && made) set('expiryDate', format(addMonths(parseISO(made), Number(months)), 'yyyy-MM-dd'));
+    if (Number(months) > 0 && made) set('expiryDate', bestBeforeExpiry(made, Number(months)));
   };
   const applyBestBefore = (months: string) => {
     setBestBefore(months);

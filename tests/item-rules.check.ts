@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { describeExpiry, dueExpiryAlerts, itemErrors, itemStatus } from '../src/lib/item-rules';
+import { bestBeforeExpiry, describeExpiry, dueExpiryAlerts, itemErrors, itemStatus } from '../src/lib/item-rules';
 import type { Item } from '../src/lib/db';
 
 const now = new Date('2026-11-03T15:00:00');
@@ -35,3 +35,9 @@ assert.ok(itemErrors({ name: 'a', expiryDate: '2026-01-01', quantity: 1, manufac
 assert.deepEqual(itemErrors({ name: 'a', expiryDate: '2027-01-01', quantity: 2, manufactureDate: '2026-01-01', purchaseDate: '2026-03-01' }), {});
 
 console.log('item rule checks passed');
+
+assert.equal(bestBeforeExpiry('2025-07-01', 36), '2028-07-31', 'runs to the end of the month');
+assert.equal(bestBeforeExpiry('2025-07-31', 36), '2028-07-31');
+assert.equal(bestBeforeExpiry('2025-08-31', 6), '2026-02-28', 'short month');
+assert.equal(bestBeforeExpiry('2023-08-15', 6), '2024-02-29', 'leap year');
+assert.equal(bestBeforeExpiry('2025-12-10', 12), '2026-12-31');

@@ -1,4 +1,4 @@
-import { differenceInCalendarDays, parseISO } from 'date-fns';
+import { addMonths, differenceInCalendarDays, endOfMonth, format, parseISO } from 'date-fns';
 import type { Item, ItemSection } from '@/lib/db';
 
 export type ItemStatus = 'fresh' | 'expiring' | 'expired' | 'disposed';
@@ -55,3 +55,6 @@ export function itemErrors(d: { name: string; expiryDate: string; quantity: numb
   if (d.manufactureDate && d.purchaseDate && d.manufactureDate > d.purchaseDate) e.purchaseDate = 'Purchase date is before the manufacturing date.';
   return e;
 }
+
+/** "Best before N months": good through the end of the month N months after manufacture (Jul 2025 + 36 → 31 Jul 2028). */
+export const bestBeforeExpiry = (made: string, months: number) => format(endOfMonth(addMonths(parseISO(made), months)), 'yyyy-MM-dd');
