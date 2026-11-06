@@ -195,7 +195,10 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
     fillExpiry(bestBefore, made);
   };
   const sectionItems = useItems(section);
-  const categoryOptions = [...new Set([...cfg.categories, ...(sectionItems ?? []).map((i) => i.category?.trim()).filter((c): c is string => !!c)])];
+  // The current value is listed too, so a just-typed or restored type stays selected.
+  const categoryOptions = [...new Set([...cfg.categories, ...[...(sectionItems ?? []).map((i) => i.category), draft.category].map((c) => c?.trim()).filter((c): c is string => !!c)])];
+  // Native <select> instead of a <datalist>: Android shows a datalist as a filtered popup, so after one pick only that option is left.
+  const [ownCategory, setOwnCategory] = useState(false);
   const errors = showErrors
     ? itemErrors(checkable(draft))
     : {};
@@ -276,12 +279,15 @@ function ItemEditor({ section, editId }: { section: ItemSection; editId?: number
             </Field>
             <Field label={cfg.categoryLabel}>
               {(id) => (
-                <>
-                  <Input id={id} list={`${id}-options`} value={draft.category} onChange={(e) => set('category', e.target.value)} placeholder="Pick or type your own" autoComplete="off" />
-                  <datalist id={`${id}-options`}>
-                    {categoryOptions.map((c) => <option key={c} value={c} />)}
-                  </datalist>
-                </>
+                ownCategory ? (
+                  <Input id={id} autoFocus value={draft.category} onChange={(e) => set('category', e.target.value)} onBlur={() => setOwnCategory(false)} placeholder="Type your own" autoComplete="off" />
+                ) : (
+                  <Select id={id} value={draft.category.trim()} onChange={(e) => (e.target.value === '__own' ? (set('category', ''), setOwnCategory(true)) : set('category', e.target.value))}>
+                    <option value="">None</option>
+                    {categoryOptions.map((c) => <option key={c}>{c}</option>)}
+                    <option value="__own">Type your own…</option>
+                  </Select>
+                )
               )}
             </Field>
           </div>
