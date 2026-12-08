@@ -76,7 +76,7 @@ export default function Providers({ children }: { children: ReactNode }) {
       // Browser/OS chrome (status bar in the installed app) follows the app theme, not just the OS.
       document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
         m.removeAttribute('media');
-        m.setAttribute('content', dark ? '#0e131b' : '#f5f6f8');
+        m.setAttribute('content', dark ? '#09090b' : '#f4f3ef');
       });
     };
     try {

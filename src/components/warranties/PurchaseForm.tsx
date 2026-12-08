@@ -6,7 +6,7 @@ import { useState, type ReactNode } from 'react';
 import { db, type Product } from '@/lib/db';
 import { useCategories } from '@/lib/hooks';
 import { calcExpiry, formatDuration, parseDay, describeLeft } from '@/lib/warranty';
-import { Button, Field, Input, Select, Textarea, cn } from '@/components/ui/primitives';
+import { Button, Chip, Field, Input, Select, Textarea, cn } from '@/components/ui/primitives';
 
 export interface PurchaseDraft {
   name: string;
@@ -286,22 +286,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 
 const Err = ({ children }: { children: ReactNode }) => <span className="text-expired">{children}</span>;
 
-export function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={active}
-      onClick={onClick}
-      className={cn(
-        'h-9 shrink-0 rounded-full border px-4 text-[13.5px] font-medium whitespace-nowrap transition-colors',
-        active ? 'border-ink bg-ink text-paper' : 'border-line-strong bg-surface text-ink-2 hover:border-ink/40',
-      )}
-    >
-      {children}
-    </button>
-  );
-}
+export { Chip };
 
 export function draftToProduct(d: PurchaseDraft) {
   return {

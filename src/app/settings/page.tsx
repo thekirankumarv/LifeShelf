@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   Check,
+  ChevronDown,
   KeyRound,
   CloudUpload,
   Download,
@@ -76,6 +77,19 @@ export default function SettingsPage() {
   const [active, setActive] = useState('account');
 
   useEffect(() => {
+    const expand = () => {
+      const el = location.hash && document.getElementById(location.hash.slice(1));
+      if (el instanceof HTMLDetailsElement) {
+        el.open = true;
+        el.scrollIntoView();
+      }
+    };
+    expand();
+    window.addEventListener('hashchange', expand);
+    return () => window.removeEventListener('hashchange', expand);
+  }, []);
+
+  useEffect(() => {
     const els = SECTIONS.map(([id]) => document.getElementById(id)).filter(Boolean) as HTMLElement[];
     const io = new IntersectionObserver(
       (entries) => {
@@ -110,7 +124,7 @@ export default function SettingsPage() {
           </ul>
         </nav>
 
-        <div className="flex min-w-0 flex-col gap-14">
+        <div className="flex min-w-0 flex-col gap-3">
           <AccountSection />
           <DriveSection settings={settings} />
           <StorageSection settings={settings} />
@@ -133,14 +147,19 @@ export default function SettingsPage() {
   );
 }
 
-function Section({ id, title, description, children }: { id: string; title: string; description?: string; children: ReactNode }) {
+/** Collapsed to its title until opened, so the page reads as a short list. Opening a #link expands it. */
+function Section({ id, title, description, open, children }: { id: string; title: string; description?: string; open?: boolean; children: ReactNode }) {
   return (
-    <section id={id} className="scroll-mt-20 lg:scroll-mt-12">
-      <h2 className="font-display text-2xl font-semibold tracking-tight">{title}</h2>
-      {description && <p className="mt-1 mb-5 text-[15px] text-muted">{description}</p>}
-      {!description && <div className="mb-5" />}
-      {children}
-    </section>
+    <details id={id} open={open} className="group/s scroll-mt-20 rounded-3xl border border-line bg-surface/60 shadow-soft open:bg-transparent open:border-transparent open:shadow-none lg:scroll-mt-12">
+      <summary className="flex cursor-pointer list-none items-center gap-4 rounded-3xl px-5 py-4 transition-colors group-open/s:px-0 hover:bg-surface group-open/s:hover:bg-transparent [&::-webkit-details-marker]:hidden">
+        <div className="min-w-0 flex-1">
+          <h2 className="font-display text-lg font-semibold tracking-tight group-open/s:text-2xl">{title}</h2>
+          {description && <p className="mt-0.5 line-clamp-1 text-sm text-muted group-open/s:line-clamp-none group-open/s:text-[15px]">{description}</p>}
+        </div>
+        <ChevronDown className="size-5 shrink-0 text-muted transition-transform group-open/s:rotate-180" />
+      </summary>
+      <div className="pt-1 pb-2">{children}</div>
+    </details>
   );
 }
 
@@ -198,7 +217,7 @@ function AccountSection() {
     router.push('/');
   };
   return (
-    <Section id="account" title="Account" description="Sign in to keep documents and backups in your Google Drive. Everything else works without an account.">
+    <Section id="account" open title="Account" description="Sign in to keep documents and backups in your Google Drive. Everything else works without an account.">
       <Panel className="divide-y divide-line">
         {!ready ? (
           <div className="h-[76px]" />
@@ -634,12 +653,18 @@ function BackupSection({ settings }: { settings: AppSettings }) {
           }
         />
         {rootId && (
-          <div className="px-5 py-4">
-            <div className="mb-1 flex items-center justify-between">
-              <div className="text-[15px] font-medium">Restore from Drive</div>
+          <details className="group/r px-5 py-4">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 [&::-webkit-details-marker]:hidden">
+              <div>
+                <div className="text-[15px] font-medium">Restore from Drive</div>
+                <div className="mt-0.5 text-sm text-muted">{backups ? `${backups.length} backup${backups.length === 1 ? '' : 's'} in Drive` : 'Backups kept in your Drive'}</div>
+              </div>
+              <ChevronDown className="size-5 shrink-0 text-muted transition-transform group-open/r:rotate-180" />
+            </summary>
+            <div className="mt-3 mb-1 flex items-center justify-between gap-3">
+            <p className="text-sm text-muted">Automatic backups keep the latest 10, one a day for a month and one a month for two years.</p>
               <IconButton label="Refresh backups" onClick={loadBackups} disabled={!online}><RefreshCw className="size-4" /></IconButton>
             </div>
-            <p className="mb-3 text-sm text-muted">Automatic backups keep the latest 10, one a day for a month and one a month for two years.</p>
             {backups === null ? (
               <p className="text-sm text-muted">{hasToken ? 'Loading backups…' : 'Reconnect Google Drive to see your backups.'}</p>
             ) : backups.length === 0 ? (
@@ -665,7 +690,7 @@ function BackupSection({ settings }: { settings: AppSettings }) {
                 ))}
               </ul>
             )}
-          </div>
+          </details>
         )}
       </Panel>
     </Section>

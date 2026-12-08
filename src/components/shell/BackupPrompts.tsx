@@ -64,7 +64,7 @@ export function RestoreOffer({ hasPurchases }: { hasPurchases: boolean }) {
 
 
   return (
-    <div className="mb-6 flex flex-wrap items-center gap-4 rounded-2xl border border-line bg-surface p-5 shadow-soft sm:flex-nowrap">
+    <div className="mb-6 flex flex-wrap items-center gap-4 rounded-3xl border border-line bg-surface p-5 shadow-soft sm:flex-nowrap">
       <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-covered-soft text-covered">
         <History className="size-6" />
       </div>

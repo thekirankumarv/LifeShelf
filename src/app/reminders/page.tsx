@@ -88,7 +88,7 @@ export default function RemindersPage() {
               <h2 className="mb-3 font-display text-lg font-semibold tracking-tight">
                 {label} <span className="font-sans text-sm font-normal text-muted tabular">{items.length}</span>
               </h2>
-              <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
+              <ul className="divide-y divide-line overflow-hidden rounded-3xl border border-line bg-surface">
                 {items.map(({ p, r, at }) => (
                   <li key={`${p.id}-${r.id}`} className="flex items-center gap-4 px-4 py-3 sm:px-5">
                     <div className="w-12 shrink-0 text-center">
@@ -145,7 +145,7 @@ function ExpiringItems({ now }: { now: Date }) {
       <h2 className="mb-3 font-display text-lg font-semibold tracking-tight">
         Medicines and groceries <span className="font-sans text-sm font-normal text-muted tabular">{list.length}</span>
       </h2>
-      <ul className="flex flex-col gap-px overflow-hidden rounded-2xl border border-line bg-line">
+      <ul className="flex flex-col gap-px overflow-hidden rounded-3xl border border-line bg-line">
         {list.map((i) => (
           <li key={i.id}>
             <Link

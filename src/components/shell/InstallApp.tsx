@@ -93,16 +93,16 @@ export function InstallBanner() {
     setHidden(true);
   };
   return (
-    <div className="relative mb-6 flex flex-wrap items-center gap-4 overflow-hidden rounded-2xl bg-ink p-5 pr-12 text-paper shadow-float sm:flex-nowrap">
-      <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-paper/10">
+    <div className="relative mb-6 flex flex-wrap items-center gap-4 overflow-hidden rounded-3xl border border-line bg-surface p-5 pr-12 shadow-soft sm:flex-nowrap">
+      <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-covered-soft text-covered">
         <Smartphone className="size-6" />
       </div>
       <div className="min-w-0 flex-1 basis-48">
         <div className="font-display text-[17px] font-semibold">Install LifeShelf</div>
-        <p className="text-sm text-paper/70">Open it from your home screen, full screen and offline. Installed apps also keep their data safe from browser clean-ups.</p>
+        <p className="text-sm text-muted">Open it from your home screen, full screen and offline. Installed apps also keep their data safe from browser clean-ups.</p>
       </div>
-      <InstallButton variant="secondary" size="md" />
-      <IconButton label="Not now" onClick={dismiss} className="absolute top-3 right-3 text-paper/60 hover:bg-paper/10 hover:text-paper">
+      <InstallButton variant="primary" size="md" />
+      <IconButton label="Not now" onClick={dismiss} className="absolute top-3 right-3">
         <X className="size-4" />
       </IconButton>
     </div>

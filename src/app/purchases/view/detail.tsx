@@ -17,10 +17,11 @@ import { Dialog, MenuBackdrop, confirm, toast } from '@/components/ui/overlay';
 import { Button, EmptyState, Field, IconButton, Input, Panel, Select, StatusBadge, STATUS_TONE, Textarea, cn } from '@/components/ui/primitives';
 
 export default function PurchaseDetail() {
-  const id = useSearchParams().get('id');
+  const params = useSearchParams();
+  const id = params.get('id');
   const product = useProduct(Number(id));
   const now = useNow();
-  const [dialog, setDialog] = useState<'edit' | 'extend' | 'claim' | null>(null);
+  const [dialog, setDialog] = useState<'edit' | 'extend' | 'claim' | null>(params.get('edit') ? 'edit' : null);
   const [menu, setMenu] = useState(false);
   const router = useRouter();
 
@@ -180,7 +181,7 @@ export default function PurchaseDetail() {
         </div>
       </div>
 
-      <EditDialog product={product} open={dialog === 'edit'} onClose={() => setDialog(null)} />
+      <EditDialog product={product} open={dialog === 'edit'} onClose={() => (setDialog(null), params.get('edit') && router.replace(`/purchases/view?id=${id}`, { scroll: false }))} />
       <ExtendDialog product={product} open={dialog === 'extend'} onClose={() => setDialog(null)} />
       <ClaimDialog product={product} open={dialog === 'claim'} onClose={() => setDialog(null)} />
     </div>

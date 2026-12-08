@@ -48,7 +48,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="min-h-dvh lg:pl-[248px]">
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[248px] flex-col border-r border-line bg-surface/60 px-4 py-6 backdrop-blur-xl lg:flex">
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[248px] flex-col border-r border-line bg-surface-2/40 px-4 py-6 backdrop-blur-xl lg:flex">
         <Link href="/" className="mb-8 flex items-center gap-2.5 px-2">
           <Logo />
           <span className="font-display text-[19px] font-semibold tracking-tight">LifeShelf</span>
@@ -67,7 +67,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 href={href}
                 className={cn(
                   'relative flex h-10 items-center gap-3 rounded-xl px-3 text-[14.5px] font-medium transition-colors',
-                  active ? 'bg-surface-2 text-ink' : 'text-muted hover:bg-surface-2 hover:text-ink',
+                  active ? 'bg-surface text-ink shadow-soft' : 'text-muted hover:bg-surface/70 hover:text-ink',
                 )}
               >
                 <Icon className="relative size-[18px]" />
@@ -94,7 +94,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </div>
       </aside>
 
-      <header className="sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center justify-between border-b border-line bg-paper/80 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-xl lg:hidden">
+      <header className="sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center justify-between border-b border-line/60 bg-paper/75 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-xl lg:hidden">
         <Link href="/" className="flex items-center gap-2">
           <Logo />
           <span className="font-display text-[17px] font-semibold tracking-tight">LifeShelf</span>
@@ -114,16 +114,16 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
       <main className="mx-auto w-full max-w-[1120px] px-4 pt-6 pb-32 sm:px-8 lg:px-12 lg:pt-12 lg:pb-16">{children}</main>
 
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden">
-        <div className="grid h-16 grid-cols-5">
+      <nav className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 rounded-[26px] border border-line bg-surface/80 shadow-float backdrop-blur-2xl backdrop-saturate-150 lg:hidden">
+        <div className="grid h-16 grid-cols-5 px-1">
           {MOBILE_TABS.slice(0, 2).map((n) => (
             <TabLink key={n.href} {...n} active={isActive(n.href)} badge={badges[n.href]} />
           ))}
-          <div className="flex items-start justify-center">
+          <div className="flex items-center justify-center">
             <button
               aria-label={addLabel}
               onClick={() => openAdd(path)}
-              className="-mt-5 flex size-14 items-center justify-center rounded-2xl bg-ink text-paper shadow-float transition-transform active:scale-95"
+              className="flex size-12 items-center justify-center rounded-[18px] bg-ink text-paper shadow-float transition-transform active:scale-90"
             >
               <Plus className="size-6" />
             </button>
@@ -157,13 +157,15 @@ function TabLink({
     <Link
       href={href}
       className={cn(
-        'relative flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors',
+        'relative flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium transition-colors active:scale-95',
         active ? 'text-ink' : 'text-muted',
       )}
     >
-      <Icon className={cn('size-[22px] transition-transform', active && 'scale-110')} strokeWidth={active ? 2.2 : 1.8} />
+      <span className={cn('flex h-7 w-12 items-center justify-center rounded-full transition-colors', active && 'bg-surface-2')}>
+        <Icon className="size-[20px]" strokeWidth={active ? 2.2 : 1.8} />
+      </span>
       {badge && badge.n > 0 && (
-        <span className={cn('absolute top-1.5 left-1/2 ml-2 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-semibold tabular', badge.tone === 'bad' ? 'bg-expired text-white' : 'bg-expiring text-white')}>
+        <span className={cn('absolute top-1 left-1/2 ml-2.5 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-semibold tabular', badge.tone === 'bad' ? 'bg-expired text-white' : 'bg-expiring text-white')}>
           {badge.n}
         </span>
       )}

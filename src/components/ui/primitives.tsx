@@ -10,8 +10,8 @@ export const cn = (...c: ClassValue[]) => twMerge(clsx(c));
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'quiet';
 const VARIANT: Record<Variant, string> = {
-  primary: 'bg-ink text-paper hover:bg-ink-2 shadow-soft',
-  secondary: 'bg-surface text-ink border border-line-strong hover:border-ink/40 shadow-soft',
+  primary: 'bg-ink text-paper hover:opacity-90 shadow-soft',
+  secondary: 'bg-surface text-ink border border-line hover:border-line-strong shadow-soft',
   ghost: 'text-ink-2 hover:bg-surface-2',
   quiet: 'bg-surface-2 text-ink hover:bg-line',
   danger: 'bg-expired text-white hover:opacity-90',
@@ -123,7 +123,7 @@ export function Select({ className, children, ...rest }: SelectHTMLAttributes<HT
     </select>
   );
 }
-const CHEVRON = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23687083' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")`;
+const CHEVRON = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2373737c' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")`;
 
 export function Textarea({ className, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
   return <textarea className={cn(fieldBase, 'min-h-24 py-3 leading-relaxed', className)} {...rest} />;
@@ -183,9 +183,27 @@ export function StatusBadge({ status, className }: { status: WarrantyStatus; cla
 
 export function Panel({ className, children, ...rest }: React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <div className={cn('rounded-2xl border border-line bg-surface shadow-soft', className)} {...rest}>
+    <div className={cn('rounded-3xl border border-line bg-surface shadow-soft', className)} {...rest}>
       {children}
     </div>
+  );
+}
+
+export function Chip({ active, onClick, children, className }: { active: boolean; onClick: () => void; children: ReactNode; className?: string }) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={active}
+      onClick={onClick}
+      className={cn(
+        'inline-flex h-9 shrink-0 items-center rounded-full border px-4 text-[13.5px] font-medium whitespace-nowrap transition-[background,border,color,transform] active:scale-95',
+        active ? 'border-ink bg-ink text-paper shadow-soft' : 'border-line bg-surface text-ink-2 hover:border-line-strong',
+        className,
+      )}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -212,7 +230,7 @@ export function EmptyState({
   className?: string;
 }) {
   return (
-    <div className={cn('flex flex-col items-center rounded-2xl border border-dashed border-line-strong px-6 py-12 text-center', className)}>
+    <div className={cn('flex flex-col items-center rounded-3xl border border-dashed border-line-strong px-6 py-12 text-center', className)}>
       <div className="mb-4 flex size-12 items-center justify-center rounded-2xl bg-surface-2 text-muted">{icon}</div>
       <h3 className="font-display text-base font-semibold">{title}</h3>
       {body && <p className="mt-1 max-w-sm text-sm text-muted">{body}</p>}

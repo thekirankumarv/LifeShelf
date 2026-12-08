@@ -1,14 +1,17 @@
 'use client';
 
-import { LayoutGrid, List, Package, Search, SlidersHorizontal, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { openAddPurchase, useCategories, useNow, useProducts } from '@/lib/hooks';
+import { format, parseISO } from 'date-fns';
+import { Package, Search, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { openAddPurchase, useCategories, useNow, useProducts, type ProductView } from '@/lib/hooks';
 import { STATUS_LABEL, type WarrantyStatus } from '@/lib/warranty';
-import { PurchaseRow, PurchaseTile } from '@/components/warranties/PurchaseCard';
-import { Chip } from '@/components/warranties/PurchaseForm';
-import { Button, EmptyState, Field, IconButton, Input, PageHeader, Select, cn } from '@/components/ui/primitives';
+import { PurchasePeek, PurchaseRow, PurchaseTile } from '@/components/warranties/PurchaseCard';
+import { ActiveFilters, FilterBar, FilterGroup, FilterSheet, useViewMode } from '@/components/ui/filters';
+import { Button, Chip, EmptyState, Field, Input, PageHeader } from '@/components/ui/primitives';
 
 type Sort = 'expiry' | 'purchase' | 'name' | 'price';
+const SORT_LABEL: Record<Sort, string> = { expiry: 'Ending soonest', purchase: 'Newest purchase', name: 'Name', price: 'Price, high to low' };
+const day = (d: string) => format(parseISO(d), 'MMM d, yyyy');
 const STATUSES: (WarrantyStatus | 'all')[] = ['all', 'active', 'expiring', 'expired', 'extended', 'claimed'];
 
 export default function PurchasesPage() {
@@ -22,22 +25,9 @@ export default function PurchasesPage() {
   const [boughtFrom, setBoughtFrom] = useState('');
   const [boughtTo, setBoughtTo] = useState('');
   const [expiresBefore, setExpiresBefore] = useState('');
-  const [showFilters, setShowFilters] = useState(false);
-  const [view, setView] = useState<'grid' | 'list'>('grid');
-
-  useEffect(() => {
-    try {
-      const v = localStorage.getItem('mw.view');
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- read after hydration to match server HTML
-      if (v === 'list' || v === 'grid') setView(v);
-    } catch {}
-  }, []);
-  const changeView = (v: 'grid' | 'list') => {
-    setView(v);
-    try {
-      localStorage.setItem('mw.view', v);
-    } catch {}
-  };
+  const [sheet, setSheet] = useState(false);
+  const [peek, setPeek] = useState<ProductView | null>(null);
+  const [view, setView] = useViewMode('mw.view');
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: products?.length ?? 0 };
@@ -70,10 +60,16 @@ export default function PurchasesPage() {
       });
   }, [products, q, status, category, sort, boughtFrom, boughtTo, expiresBefore]);
 
-  const extraFilters = [category, boughtFrom, boughtTo, expiresBefore].filter(Boolean).length;
-  const clearAll = () => {
-    setQ('');
+  const pills = [
+    category && { label: category === '__none' ? 'Uncategorized' : category, clear: () => setCategory('') },
+    boughtFrom && { label: `Bought after ${day(boughtFrom)}`, clear: () => setBoughtFrom('') },
+    boughtTo && { label: `Bought before ${day(boughtTo)}`, clear: () => setBoughtTo('') },
+    expiresBefore && { label: `Ends before ${day(expiresBefore)}`, clear: () => setExpiresBefore('') },
+    sort !== 'expiry' && { label: SORT_LABEL[sort], clear: () => setSort('expiry') },
+  ].filter((p): p is { label: string; clear: () => void } => !!p);
+  const resetFilters = () => {
     setStatus('all');
+    setSort('expiry');
     setCategory('');
     setBoughtFrom('');
     setBoughtTo('');
@@ -88,39 +84,15 @@ export default function PurchasesPage() {
         actions={<Button onClick={() => openAddPurchase()}>Add purchase</Button>}
       />
 
-      <div className="sticky top-14 z-20 -mx-4 mb-6 bg-paper/85 px-4 pt-1 pb-3 backdrop-blur-xl sm:-mx-8 sm:px-8 lg:top-0 lg:-mx-12 lg:px-12 lg:pt-4">
-        <div className="flex gap-2">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3.5 size-[18px] -translate-y-1/2 text-muted" />
-            <Input
-              type="search"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Search name, brand, model, seller, invoice…"
-              className="pl-10"
-              aria-label="Search purchases"
-            />
-          </div>
-          <Button
-            variant="secondary"
-            className="h-11"
-            onClick={() => setShowFilters((s) => !s)}
-            aria-expanded={showFilters}
-            icon={<SlidersHorizontal className="size-4" />}
-          >
-            <span className="hidden sm:inline">Filters</span>
-            {extraFilters > 0 && <span className="rounded-full bg-ink px-1.5 text-xs text-paper tabular">{extraFilters}</span>}
-          </Button>
-          <div className="hidden rounded-xl border border-line bg-surface p-1 sm:flex">
-            <IconButton label="Grid view" onClick={() => changeView('grid')} className={cn('size-8', view === 'grid' && 'bg-surface-2 text-ink')}>
-              <LayoutGrid className="size-4" />
-            </IconButton>
-            <IconButton label="List view" onClick={() => changeView('list')} className={cn('size-8', view === 'list' && 'bg-surface-2 text-ink')}>
-              <List className="size-4" />
-            </IconButton>
-          </div>
-        </div>
-
+      <FilterBar
+        q={q}
+        onQ={setQ}
+        placeholder="Search warranties"
+        active={pills.length}
+        onOpenFilters={() => setSheet(true)}
+        view={view}
+        onView={setView}
+      >
         <div className="no-scrollbar -mx-1 mt-3 flex gap-2 overflow-x-auto px-1" role="radiogroup" aria-label="Warranty status">
           {STATUSES.map((s) => (
             <Chip key={s} active={status === s} onClick={() => setStatus(s)}>
@@ -129,38 +101,36 @@ export default function PurchasesPage() {
             </Chip>
           ))}
         </div>
+        <ActiveFilters pills={pills} onClearAll={resetFilters} />
+      </FilterBar>
 
-        {showFilters && (
-          <div className="mt-3 grid gap-3 rounded-2xl border border-line bg-surface p-4 sm:grid-cols-2 lg:grid-cols-5">
-            <Field label="Category">
-              {(id) => (
-                <Select id={id} value={category} onChange={(e) => setCategory(e.target.value)}>
-                  <option value="">All categories</option>
-                  {categories.map((c) => (
-                    <option key={c.id} value={c.name}>
-                      {c.name}
-                    </option>
-                  ))}
-                  <option value="__none">Uncategorized</option>
-                </Select>
-              )}
-            </Field>
-            <Field label="Bought after">{(id) => <Input id={id} type="date" value={boughtFrom} onChange={(e) => setBoughtFrom(e.target.value)} />}</Field>
-            <Field label="Bought before">{(id) => <Input id={id} type="date" value={boughtTo} onChange={(e) => setBoughtTo(e.target.value)} />}</Field>
-            <Field label="Expires before">{(id) => <Input id={id} type="date" value={expiresBefore} onChange={(e) => setExpiresBefore(e.target.value)} />}</Field>
-            <Field label="Sort by">
-              {(id) => (
-                <Select id={id} value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
-                  <option value="expiry">Ending soonest</option>
-                  <option value="purchase">Newest purchase</option>
-                  <option value="name">Name</option>
-                  <option value="price">Price, high to low</option>
-                </Select>
-              )}
-            </Field>
-          </div>
-        )}
-      </div>
+      <FilterSheet open={sheet} onClose={() => setSheet(false)} onReset={resetFilters} count={results.length}>
+        <FilterGroup title="Status">
+          {STATUSES.map((s) => (
+            <Chip key={s} active={status === s} onClick={() => setStatus(s)}>
+              {s === 'all' ? 'All' : STATUS_LABEL[s]}
+              <span className="ml-1.5 opacity-60 tabular">{counts[s] ?? 0}</span>
+            </Chip>
+          ))}
+        </FilterGroup>
+        <FilterGroup title="Category">
+          <Chip active={!category} onClick={() => setCategory('')}>Any</Chip>
+          {categories.map((c) => (
+            <Chip key={c.id} active={category === c.name} onClick={() => setCategory(category === c.name ? '' : c.name)}>{c.name}</Chip>
+          ))}
+          <Chip active={category === '__none'} onClick={() => setCategory(category === '__none' ? '' : '__none')}>Uncategorized</Chip>
+        </FilterGroup>
+        <FilterGroup title="Sort by">
+          {(Object.keys(SORT_LABEL) as Sort[]).map((k) => (
+            <Chip key={k} active={sort === k} onClick={() => setSort(k)}>{SORT_LABEL[k]}</Chip>
+          ))}
+        </FilterGroup>
+        <section className="grid gap-3 sm:grid-cols-3">
+          <Field label="Bought after">{(id) => <Input id={id} type="date" value={boughtFrom} onChange={(e) => setBoughtFrom(e.target.value)} />}</Field>
+          <Field label="Bought before">{(id) => <Input id={id} type="date" value={boughtTo} onChange={(e) => setBoughtTo(e.target.value)} />}</Field>
+          <Field label="Ends before">{(id) => <Input id={id} type="date" value={expiresBefore} onChange={(e) => setExpiresBefore(e.target.value)} />}</Field>
+        </section>
+      </FilterSheet>
 
       {!products ? null : products.length === 0 ? (
         <EmptyState
@@ -175,27 +145,27 @@ export default function PurchasesPage() {
           title="Nothing matches"
           body="Try a different search or clear the filters."
           action={
-            <Button variant="secondary" icon={<X className="size-4" />} onClick={clearAll}>
+            <Button variant="secondary" icon={<X className="size-4" />} onClick={() => (setQ(''), resetFilters())}>
               Clear search and filters
             </Button>
           }
         />
       ) : (
-        <>
-          {view === 'grid' && (
-            <div className="hidden gap-4 sm:grid sm:grid-cols-2 xl:grid-cols-3">
-              {results.map((p) => (
-                <PurchaseTile key={p.id} p={p} now={now} />
-              ))}
-            </div>
-          )}
-          <div className={cn('-mx-3 divide-y divide-line sm:-mx-4', view === 'grid' && 'sm:hidden')}>
-          {results.map((p) => (
-            <PurchaseRow key={p.id} p={p} now={now} />
-          ))}
+        view === 'grid' ? (
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3">
+            {results.map((p) => (
+              <PurchaseTile key={p.id} p={p} now={now} onPeek={() => setPeek(p)} />
+            ))}
           </div>
-        </>
+        ) : (
+          <div className="divide-y divide-line overflow-hidden rounded-3xl border border-line bg-surface p-1 shadow-soft">
+            {results.map((p) => (
+              <PurchaseRow key={p.id} p={p} now={now} onPeek={() => setPeek(p)} />
+            ))}
+          </div>
+        )
       )}
+      <PurchasePeek p={peek} now={now} onClose={() => setPeek(null)} />
     </div>
   );
 }

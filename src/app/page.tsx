@@ -106,7 +106,7 @@ export default function HomePage() {
             <section className="mt-14">
               <SectionTitle action={<Link href="/purchases" className="text-sm font-medium text-muted hover:text-ink">View all</Link>}>Warranties</SectionTitle>
               <Horizon products={live} now={now} soonDays={settings.expiringSoonDays ?? 30} />
-              <div className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line sm:grid-cols-4">
+              <div className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-3xl border border-line bg-line sm:grid-cols-4">
                 <Stat label="Covered" value={live.length} tone="text-covered" />
                 <Stat label="Ending soon" value={expiring.length} tone={expiring.length ? 'text-expiring' : undefined} />
                 <Stat label="Expired" value={expired.length} />
@@ -135,7 +135,7 @@ function ShelfTile({
     <Link
       href={href}
       className={cn(
-        'group flex flex-col rounded-2xl border p-5 shadow-soft transition-[border,transform,box-shadow] hover:-translate-y-0.5 hover:shadow-float',
+        'group flex flex-col rounded-3xl border p-5 shadow-soft transition-[border,transform,box-shadow] hover:-translate-y-0.5 hover:shadow-float',
         bad ? 'border-expired/40 bg-surface hover:border-expired' : 'border-line bg-surface hover:border-line-strong',
       )}
     >
@@ -297,7 +297,7 @@ function Attention({
     );
   }
   return (
-    <ul className="flex flex-col gap-px overflow-hidden rounded-2xl border border-line bg-line">
+    <ul className="flex flex-col gap-px overflow-hidden rounded-3xl border border-line bg-line">
       {rows.map((row) => (
         <li key={row.key}>
           <Link href={row.href} className={cn('flex items-center gap-3 px-4 py-3 transition-colors', row.bad ? 'bg-expired-soft hover:brightness-[0.98]' : 'bg-surface hover:bg-surface-2')}>
@@ -316,7 +316,7 @@ function Attention({
 
 function QuickAction({ icon, label, onClick, href }: { icon: React.ReactNode; label: string; onClick?: () => void; href?: string }) {
   const cls =
-    'flex flex-col items-center gap-2 rounded-2xl border border-line bg-surface px-2 py-4 text-[13px] font-medium text-ink-2 transition-colors hover:border-line-strong hover:text-ink';
+    'flex flex-col items-center gap-2 rounded-3xl border border-line bg-surface px-2 py-4 text-[13px] font-medium text-ink-2 transition-colors hover:border-line-strong hover:text-ink';
   return href ? (
     <Link href={href} className={cls}>
       {icon}
@@ -346,7 +346,7 @@ function Onboarding() {
       />
       <ol className="grid gap-4 md:grid-cols-3">
         {steps.map((s, i) => (
-          <li key={s.title} className="flex flex-col rounded-2xl border border-line bg-surface p-6">
+          <li key={s.title} className="flex flex-col rounded-3xl border border-line bg-surface p-6">
             <span className="mb-4 flex size-8 items-center justify-center rounded-full bg-surface-2 font-display text-sm font-semibold tabular">{i + 1}</span>
             <h3 className="font-display text-base font-semibold">{s.title}</h3>
             <p className="mt-1 mb-5 flex-1 text-sm text-muted">{s.body}</p>

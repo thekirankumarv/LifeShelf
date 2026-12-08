@@ -79,7 +79,7 @@ const GUIDES: { title: string; steps: ReactNode[] }[] = [
 export default function SettingsGuides() {
   const [open, setOpen] = useState<number | null>(0);
   return (
-    <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
+    <div className="divide-y divide-line overflow-hidden rounded-3xl border border-line bg-surface">
       {GUIDES.map((g, i) => (
         <div key={g.title}>
           <button

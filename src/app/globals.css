@@ -3,15 +3,18 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 :root {
-  --paper: #f5f6f8;
+  --paper: #f4f3ef;
   --surface: #ffffff;
-  --surface-2: #eef0f3;
-  --ink: #18202e;
-  --ink-2: #3a4354;
-  --muted: #687083;
-  --line: #e2e5ea;
-  --line-strong: #cfd4dc;
-  --focus: #3d63dd;
+  --surface-2: #efede8;
+  --ink: #17171b;
+  --ink-2: #3d3d45;
+  --muted: #73737c;
+  --line: #e7e5df;
+  --line-strong: #d4d1c9;
+  --focus: #2f6fed;
+  --accent: #0d9b74;
+  --glow-a: rgb(13 155 116 / 0.10);
+  --glow-b: rgb(231 168 58 / 0.10);
 
   --covered: #0f8a6a;
   --covered-soft: #e3f3ee;
@@ -26,21 +29,24 @@
   --care: #b8407a;
   --care-soft: #f9e6ef;
 
-  --shadow-sm: 0 1px 2px rgb(24 32 46 / 0.06);
-  --shadow-lg: 0 20px 48px -12px rgb(24 32 46 / 0.22), 0 2px 6px rgb(24 32 46 / 0.06);
+  --shadow-sm: 0 0 0 1px rgb(23 23 27 / 0.015), 0 1px 2px rgb(23 23 27 / 0.04), 0 6px 16px -8px rgb(23 23 27 / 0.08);
+  --shadow-lg: 0 24px 56px -16px rgb(23 23 27 / 0.24), 0 4px 12px -4px rgb(23 23 27 / 0.08);
   color-scheme: light;
 }
 
 [data-theme="dark"] {
-  --paper: #0e131b;
-  --surface: #151b25;
-  --surface-2: #1c2330;
-  --ink: #e8ebf1;
-  --ink-2: #c1c7d2;
-  --muted: #8b93a4;
-  --line: #252d3b;
-  --line-strong: #323c4d;
-  --focus: #7d9bff;
+  --paper: #09090b;
+  --surface: #141417;
+  --surface-2: #1d1d22;
+  --ink: #f3f3f5;
+  --ink-2: #c9c9cf;
+  --muted: #8e8e98;
+  --line: #24242a;
+  --line-strong: #34343c;
+  --focus: #8aa8ff;
+  --accent: #3cd3a3;
+  --glow-a: rgb(60 211 163 / 0.07);
+  --glow-b: rgb(231 168 58 / 0.05);
 
   --covered: #3cc49c;
   --covered-soft: #12302a;
@@ -55,8 +61,8 @@
   --care: #f08cbc;
   --care-soft: #3d1a2b;
 
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
-  --shadow-lg: 0 24px 56px -12px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.04);
+  --shadow-sm: inset 0 1px 0 rgb(255 255 255 / 0.035), 0 1px 2px rgb(0 0 0 / 0.5);
+  --shadow-lg: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 28px 64px -16px rgb(0 0 0 / 0.75), 0 0 0 1px rgb(255 255 255 / 0.05);
   color-scheme: dark;
 }
 
@@ -70,6 +76,7 @@
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
   --color-focus: var(--focus);
+  --color-accent: var(--accent);
   --color-covered: var(--covered);
   --color-covered-soft: var(--covered-soft);
   --color-expiring: var(--expiring);
@@ -94,7 +101,11 @@ html {
 }
 
 body {
-  background: var(--paper);
+  min-height: 100dvh;
+  background:
+    radial-gradient(60rem 28rem at 15% -8rem, var(--glow-a), transparent 70%),
+    radial-gradient(50rem 24rem at 95% -6rem, var(--glow-b), transparent 70%),
+    var(--paper);
   color: var(--ink);
   font-family: var(--font-sans);
   font-feature-settings: "ss01", "cv11";
@@ -131,6 +142,18 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   filter: invert(1);
 }
 
+/* Cards that open a preview on press and hold. */
+.pressable {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s, border-color 0.2s;
+}
+.pressable[data-pressing] {
+  transform: scale(0.965);
+  transition-duration: 0.45s;
+}
+
 .no-scrollbar {
   scrollbar-width: none;
 }
@@ -156,12 +179,16 @@ input[type="time"]::-webkit-calendar-picker-indicator {
 @keyframes pop-in {
   from { opacity: 0; transform: translateY(8px) scale(0.96); }
 }
+@keyframes peek-in {
+  from { opacity: 0; transform: scale(0.88); }
+}
 @keyframes grow {
   from { width: 0; }
 }
 .anim-fade { animation: fade-in 0.2s ease-out both; }
 .anim-sheet { animation: sheet-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
 .anim-pop { animation: pop-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.anim-peek { animation: peek-in 0.34s cubic-bezier(0.2, 1.1, 0.3, 1) both; }
 .anim-grow { animation: grow 0.8s cubic-bezier(0.22, 1, 0.36, 1) both; }
 
 @media (prefers-reduced-motion: reduce) {

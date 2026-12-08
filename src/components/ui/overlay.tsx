@@ -1,7 +1,7 @@
 'use client';
 
 import { X } from 'lucide-react';
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { Button, IconButton, cn } from '@/components/ui/primitives';
 import { isImage, isPdf, pdfToJpeg, toJpeg } from '@/lib/files';
 
@@ -17,24 +17,8 @@ export function closeDialogThen(fn: () => void) {
   history.back();
 }
 
-export function Dialog({
-  open,
-  onClose,
-  title,
-  description,
-  children,
-  footer,
-  size = 'md',
-}: {
-  open: boolean;
-  onClose: () => void;
-  title: ReactNode;
-  description?: ReactNode;
-  children: ReactNode;
-  footer?: ReactNode;
-  size?: 'sm' | 'md' | 'lg' | 'xl';
-}) {
-  const panel = useRef<HTMLDivElement>(null);
+/** History entry, Escape, scroll lock and focus for a modal surface. Returns the dismiss action. */
+function useOverlay(open: boolean, onClose: () => void, panel: RefObject<HTMLDivElement | null>) {
   const onCloseRef = useRef(onClose);
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -77,12 +61,35 @@ export function Dialog({
       document.body.style.overflow = '';
       prev?.focus?.();
     };
-  }, [open]);
+  }, [open, panel]);
+
+  return dismiss;
+}
+
+export function Dialog({
+  open,
+  onClose,
+  title,
+  description,
+  children,
+  footer,
+  size = 'md',
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: ReactNode;
+  description?: ReactNode;
+  children: ReactNode;
+  footer?: ReactNode;
+  size?: 'sm' | 'md' | 'lg' | 'xl';
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const dismiss = useOverlay(open, onClose, panel);
 
   return (
     open && (
         <div className="fixed inset-0 z-[80] flex items-end justify-center sm:items-center sm:p-6">
-          <div className="anim-fade absolute inset-0 bg-[#0b1018]/45 backdrop-blur-[2px]" onClick={dismiss} />
+          <div className="anim-fade absolute inset-0 bg-black/40 backdrop-blur-[6px]" onClick={dismiss} />
           <div
             ref={panel}
             role="dialog"
@@ -116,6 +123,92 @@ export function Dialog({
         </div>
       )
   );
+}
+
+/* ---------- peek ---------- */
+
+export type PeekAction = { label: string; icon: ReactNode; onSelect: () => void; danger?: boolean };
+
+/** Press-and-hold preview: a lifted card with a context menu under it. Back, Escape or a tap outside closes it. */
+export function Peek({ open, onClose, children, actions }: { open: boolean; onClose: () => void; children: ReactNode; actions: PeekAction[] }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const dismiss = useOverlay(open, onClose, panel);
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-[80] flex overflow-y-auto p-5">
+      <div className="anim-fade fixed inset-0 bg-black/35 backdrop-blur-xl" onClick={dismiss} />
+      <div className="relative m-auto flex w-full max-w-sm flex-col gap-3">
+      <div ref={panel} role="dialog" aria-modal="true" tabIndex={-1} className="anim-peek relative w-full max-w-sm overflow-hidden rounded-[28px] border border-line bg-surface text-ink shadow-float outline-none">
+        {children}
+      </div>
+      <div role="menu" className="anim-peek relative w-full max-w-sm divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface/90 shadow-float backdrop-blur-xl" style={{ animationDelay: '50ms' }}>
+        {actions.map((a) => (
+          <button
+            key={a.label}
+            role="menuitem"
+            onClick={() => closeDialogThen(a.onSelect)}
+            className={cn('flex w-full items-center justify-between gap-4 px-4 py-3.5 text-left text-[15px] font-medium transition-colors hover:bg-surface-2 active:bg-surface-2', a.danger ? 'text-expired' : 'text-ink')}
+          >
+            {a.label}
+            {a.icon}
+          </button>
+        ))}
+      </div>
+      </div>
+    </div>
+  );
+}
+
+/** Pointer handlers that call `onLong` after a steady press, or on right-click. The click that ends a long press is swallowed. */
+export function useLongPress(onLong: () => void, delay = 420) {
+  const [pressing, setPressing] = useState(false);
+  const cb = useRef(onLong);
+  useEffect(() => {
+    cb.current = onLong;
+  });
+  const timer = useRef(0);
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const fired = useRef(false);
+  const fire = () => {
+    fired.current = true;
+    setPressing(false);
+    navigator.vibrate?.(12);
+    cb.current();
+  };
+  const cancel = () => {
+    clearTimeout(timer.current);
+    start.current = null;
+    setPressing(false);
+  };
+  return {
+    'data-pressing': pressing || undefined,
+    onPointerDown: (e: React.PointerEvent) => {
+      fired.current = false;
+      if (e.button !== 0) return;
+      start.current = { x: e.clientX, y: e.clientY };
+      setPressing(true);
+      timer.current = window.setTimeout(fire, delay);
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      const s = start.current;
+      if (s && Math.hypot(e.clientX - s.x, e.clientY - s.y) > 8) cancel();
+    },
+    onPointerUp: cancel,
+    onPointerCancel: cancel,
+    onPointerLeave: cancel,
+    onContextMenu: (e: React.MouseEvent) => {
+      e.preventDefault();
+      if (fired.current) return;
+      cancel();
+      fire();
+    },
+    onClickCapture: (e: React.MouseEvent) => {
+      if (!fired.current) return;
+      fired.current = false;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+  };
 }
 
 /* ---------- confirm ---------- */

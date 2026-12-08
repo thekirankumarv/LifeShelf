@@ -1,6 +1,6 @@
 'use client';
 
-import { format, parseISO } from 'date-fns';
+import { addDays, format, parseISO } from 'date-fns';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
@@ -8,7 +8,9 @@ import {
   ArchiveRestore,
   Check,
   CheckSquare,
+  ChevronRight,
   ImageIcon,
+  Maximize2,
   Pencil,
   Plus,
   Search,
@@ -21,12 +23,14 @@ import { openItemDialog, useItems, useNow, useSettings, type ItemView } from '@/
 import { SECTIONS, deleteItems, getItemImageBlob, packLabel, quantityLabel, setDisposed, soonDaysFor } from '@/lib/items';
 import { ITEM_STATUS_LABEL, describeExpiry, type ItemStatus } from '@/lib/item-rules';
 import { DriveAuthError } from '@/lib/google/drive';
-import { Dialog, closeDialogThen, confirm, toast, usePreview } from '@/components/ui/overlay';
-import { Chip } from '@/components/warranties/PurchaseForm';
-import { Button, EmptyState, IconButton, Input, PageHeader, Select, cn } from '@/components/ui/primitives';
+import { Dialog, Peek, closeDialogThen, confirm, toast, useLongPress, usePreview } from '@/components/ui/overlay';
+import { ActiveFilters, FilterBar, FilterGroup, FilterSheet, useViewMode } from '@/components/ui/filters';
+import { Button, Chip, EmptyState, IconButton, PageHeader, cn } from '@/components/ui/primitives';
 
 type Filter = 'active' | ItemStatus | 'all';
 type Sort = 'expiry' | 'name' | 'added';
+const SORT_LABEL: Record<Sort, string> = { expiry: 'Expiring first', name: 'Name', added: 'Recently added' };
+const WITHIN = [7, 30, 90] as const;
 
 const TONE: Record<ItemStatus, { badge: string; dot: string; text: string }> = {
   fresh: { badge: 'bg-covered-soft text-covered', dot: 'bg-covered', text: 'text-covered' },
@@ -62,6 +66,10 @@ export default function ItemsPage({ section }: { section: ItemSection }) {
   const [q, setQ] = useState('');
   const [category, setCategory] = useState('');
   const [sort, setSort] = useState<Sort>('expiry');
+  const [within, setWithin] = useState<number | null>(null);
+  const [sheet, setSheet] = useState(false);
+  const [peek, setPeek] = useState<ItemView | null>(null);
+  const [view, setView] = useViewMode(`mw.view.${section}`);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [deleting, setDeleting] = useState<ItemView[] | null>(null);
@@ -79,6 +87,7 @@ export default function ItemsPage({ section }: { section: ItemSection }) {
     return c;
   }, [items]);
 
+  const today = format(now, 'yyyy-MM-dd');
   const results = useMemo(() => {
     if (!items) return [];
     const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -86,6 +95,7 @@ export default function ItemsPage({ section }: { section: ItemSection }) {
     return items
       .filter((i) => (filter === 'all' ? true : filter === 'active' ? i.derived !== 'disposed' : i.derived === filter))
       .filter((i) => !category || i.category === category)
+      .filter((i) => !within || (i.expiryDate >= today && i.expiryDate <= format(addDays(now, within), 'yyyy-MM-dd')))
       .filter((i) => {
         if (!terms.length) return true;
         const hay = [i.name, i.brand, i.category, i.strength, i.batchNumber, i.prescribedFor, i.storage, i.notes].join(' ').toLowerCase();
@@ -96,7 +106,7 @@ export default function ItemsPage({ section }: { section: ItemSection }) {
         if (sort === 'added') return (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
         return rank[a.derived] - rank[b.derived] || a.expiryDate.localeCompare(b.expiryDate);
       });
-  }, [items, filter, category, q, sort]);
+  }, [items, filter, category, q, sort, within, today, now]);
 
   // Only categories in use, in the section's order, so the row stays short.
   const usedCategories = useMemo(() => {
@@ -127,6 +137,19 @@ export default function ItemsPage({ section }: { section: ItemSection }) {
 
   const filters: Filter[] = ['active', 'expiring', 'expired', 'fresh', 'disposed', 'all'];
   const filterLabel = (f: Filter) => (f === 'active' ? 'In use' : f === 'all' ? 'All' : ITEM_STATUS_LABEL[f]);
+  const pills = [
+    category && { label: category, clear: () => setCategory('') },
+    within && { label: `Within ${within} days`, clear: () => setWithin(null) },
+    sort !== 'expiry' && { label: SORT_LABEL[sort], clear: () => setSort('expiry') },
+  ].filter((p): p is { label: string; clear: () => void } => !!p);
+  const resetFilters = () => {
+    setFilter('active');
+    setCategory('');
+    setWithin(null);
+    setSort('expiry');
+  };
+  const open_ = (i: ItemView) => (selecting ? toggle(i.id!) : setOpen(i.id!));
+  const onPeek = (i: ItemView) => (selecting ? toggle(i.id!) : setPeek(i));
 
   return (
     <div className={cn(selecting && 'pb-36 lg:pb-24')}>
@@ -137,7 +160,7 @@ export default function ItemsPage({ section }: { section: ItemSection }) {
       />
 
       {expired.length > 0 && filter !== 'disposed' && (
-        <div role="alert" className="mb-6 flex flex-wrap items-center gap-4 rounded-2xl border border-expired bg-expired-soft px-5 py-4">
+        <div role="alert" className="mb-6 flex flex-wrap items-center gap-4 rounded-3xl border border-expired bg-expired-soft px-5 py-4">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-expired text-white">
             <AlertTriangle className="size-5" />
           </span>
@@ -161,21 +184,20 @@ export default function ItemsPage({ section }: { section: ItemSection }) {
         </div>
       )}
 
-      <div className="sticky top-14 z-20 -mx-4 mb-6 bg-paper/85 px-4 pt-1 pb-3 backdrop-blur-xl sm:-mx-8 sm:px-8 lg:top-0 lg:-mx-12 lg:px-12 lg:pt-4">
-        <div className="flex gap-2">
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3.5 size-[18px] -translate-y-1/2 text-muted" />
-            <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${cfg.nounPlural}`} className="pl-10" aria-label={`Search ${cfg.nounPlural}`} />
-          </div>
-          <Select aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="hidden w-44 md:block">
-            <option value="expiry">Expiring first</option>
-            <option value="name">Name</option>
-            <option value="added">Recently added</option>
-          </Select>
-          <Button variant={selecting ? 'primary' : 'secondary'} className="h-11" icon={<CheckSquare className="size-4" />} onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>
-            <span className="hidden sm:inline">{selecting ? 'Done' : 'Select'}</span>
-          </Button>
-        </div>
+      <FilterBar
+        q={q}
+        onQ={setQ}
+        placeholder={`Search ${cfg.nounPlural}`}
+        active={pills.length}
+        onOpenFilters={() => setSheet(true)}
+        view={view}
+        onView={setView}
+        trailing={
+          <IconButton label={selecting ? 'Done selecting' : 'Select'} onClick={() => (selecting ? stopSelecting() : setSelecting(true))} className={cn('size-11 shrink-0 rounded-3xl border shadow-soft', selecting ? 'border-ink bg-ink text-paper hover:bg-ink hover:text-paper' : 'border-line bg-surface')}>
+            <CheckSquare className="size-4" />
+          </IconButton>
+        }
+      >
         <div className="no-scrollbar -mx-1 mt-3 flex gap-2 overflow-x-auto px-1" role="radiogroup" aria-label="Status">
           {filters.map((f) => (
             <Chip key={f} active={filter === f} onClick={() => setFilter(f)}>
@@ -184,18 +206,41 @@ export default function ItemsPage({ section }: { section: ItemSection }) {
             </Chip>
           ))}
         </div>
-        {usedCategories.length > 1 && (
-          <div className="no-scrollbar -mx-1 mt-2 flex gap-2 overflow-x-auto px-1" role="radiogroup" aria-label={cfg.categoryLabel}>
-            <Chip active={!category} onClick={() => setCategory('')}>Every {cfg.categoryLabel.toLowerCase()}</Chip>
+        <ActiveFilters pills={pills} onClearAll={resetFilters} />
+      </FilterBar>
+
+      <FilterSheet open={sheet} onClose={() => setSheet(false)} onReset={resetFilters} count={results.length}>
+        <FilterGroup title="Status">
+          {filters.map((f) => (
+            <Chip key={f} active={filter === f} onClick={() => setFilter(f)}>
+              {filterLabel(f)}
+              <span className="ml-1.5 opacity-60 tabular">{counts[f] ?? 0}</span>
+            </Chip>
+          ))}
+        </FilterGroup>
+        {usedCategories.length > 0 && (
+          <FilterGroup title={cfg.categoryLabel}>
+            <Chip active={!category} onClick={() => setCategory('')}>Any</Chip>
             {usedCategories.map(([c, n]) => (
               <Chip key={c} active={category === c} onClick={() => setCategory(category === c ? '' : c)}>
                 {c}
                 <span className="ml-1.5 opacity-60 tabular">{n}</span>
               </Chip>
             ))}
-          </div>
+          </FilterGroup>
         )}
-      </div>
+        <FilterGroup title="Expires">
+          <Chip active={!within} onClick={() => setWithin(null)}>Any time</Chip>
+          {WITHIN.map((d) => (
+            <Chip key={d} active={within === d} onClick={() => setWithin(d)}>Within {d} days</Chip>
+          ))}
+        </FilterGroup>
+        <FilterGroup title="Sort by">
+          {(Object.keys(SORT_LABEL) as Sort[]).map((k) => (
+            <Chip key={k} active={sort === k} onClick={() => setSort(k)}>{SORT_LABEL[k]}</Chip>
+          ))}
+        </FilterGroup>
+      </FilterSheet>
 
       {!items ? null : items.length === 0 ? (
         <EmptyState
@@ -205,17 +250,38 @@ export default function ItemsPage({ section }: { section: ItemSection }) {
           action={<Button onClick={() => openItemDialog(section)}>{cfg.addLabel}</Button>}
         />
       ) : results.length === 0 ? (
-        <EmptyState icon={<Search className="size-6" />} title="Nothing here" body="Try another filter or search." />
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <EmptyState
+          icon={<Search className="size-6" />}
+          title="Nothing here"
+          body="Try another filter or search."
+          action={(q || pills.length > 0 || filter !== 'active') && <Button variant="secondary" icon={<X className="size-4" />} onClick={() => (setQ(''), resetFilters())}>Clear search and filters</Button>}
+        />
+      ) : view === 'grid' ? (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
           {results.map((i) => (
-            <ItemCard key={i.id} item={i} now={now} selecting={selecting} selected={selected.has(i.id!)} onClick={() => (selecting ? toggle(i.id!) : setOpen(i.id!))} />
+            <ItemTile key={i.id} item={i} now={now} selecting={selecting} selected={selected.has(i.id!)} onClick={() => open_(i)} onPeek={() => onPeek(i)} />
+          ))}
+        </div>
+      ) : (
+        <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+          {results.map((i) => (
+            <ItemCard key={i.id} item={i} now={now} selecting={selecting} selected={selected.has(i.id!)} onClick={() => open_(i)} onPeek={() => onPeek(i)} />
           ))}
         </div>
       )}
 
+      <ItemPeek
+        item={peek}
+        now={now}
+        onClose={() => setPeek(null)}
+        onOpen={(i) => setOpen(i.id!)}
+        onSelect={(i) => (setSelecting(true), setSelected(new Set([i.id!])))}
+        onDisposed={(i, d) => markDisposed([i], d)}
+        onDelete={(i) => setDeleting([i])}
+      />
+
       {selecting && (
-        <div className="fixed inset-x-0 bottom-[calc(6.25rem+env(safe-area-inset-bottom))] z-40 flex justify-center px-4 lg:bottom-6 lg:pl-[248px]">
+        <div className="fixed inset-x-0 bottom-[calc(5.5rem+max(0.75rem,env(safe-area-inset-bottom)))] z-40 flex justify-center px-4 lg:bottom-6 lg:pl-[248px]">
           <div className="flex w-full max-w-2xl flex-wrap items-center gap-2 rounded-2xl bg-ink p-2 pl-4 text-paper shadow-float">
             <span className="mr-auto text-sm font-medium tabular">{selected.size} selected</span>
             <Button size="sm" variant="ghost" className="text-paper hover:bg-paper/10" onClick={() => setSelected(new Set(results.map((i) => i.id!)))}>Select all</Button>
@@ -232,41 +298,150 @@ export default function ItemsPage({ section }: { section: ItemSection }) {
   );
 }
 
-function ItemCard({ item, now, selecting, selected, onClick }: { item: ItemView; now: Date; selecting: boolean; selected: boolean; onClick: () => void }) {
+type CardProps = { item: ItemView; now: Date; selecting: boolean; selected: boolean; onClick: () => void; onPeek: () => void };
+
+function itemSubtitle(item: ItemView) {
+  return [item.strength, item.brand, item.unit ? quantityLabel(item.quantity, item.unit) : item.quantity > 1 && `×${item.quantity}`, packLabel(item)].filter(Boolean).join(', ');
+}
+
+function expiryText(item: ItemView, now: Date) {
+  return item.derived === 'disposed' ? `Disposed ${item.disposedAt ? format(parseISO(item.disposedAt), 'MMM d') : ''}` : describeExpiry(item.expiryDate, now);
+}
+
+function Tick({ on }: { on: boolean }) {
+  return (
+    <span className={cn('flex size-6 shrink-0 items-center justify-center rounded-full border-2 transition-colors', on ? 'border-focus bg-focus text-white' : 'border-line-strong bg-surface/80')}>
+      {on && <Check className="size-3.5" strokeWidth={3} />}
+    </span>
+  );
+}
+
+function ItemCard({ item, now, selecting, selected, onClick, onPeek }: CardProps) {
   const expired = item.derived === 'expired';
   const thumb = item.images.find((i) => i.thumb)?.thumb;
+  const press = useLongPress(onPeek);
   return (
     <button
       onClick={onClick}
+      {...press}
       aria-pressed={selecting ? selected : undefined}
       className={cn(
-        'group flex w-full min-w-0 items-center gap-4 rounded-2xl border p-3 text-left shadow-soft transition-[border,box-shadow,transform] hover:-translate-y-0.5 hover:shadow-float',
-        expired ? 'border-expired bg-expired-soft' : 'border-line bg-surface hover:border-line-strong',
+        'pressable group flex w-full min-w-0 items-center gap-3.5 rounded-3xl border p-2.5 pr-4 text-left shadow-soft hover:shadow-float',
+        expired ? 'border-expired/40 bg-surface' : 'border-line bg-surface hover:border-line-strong',
         item.derived === 'disposed' && 'opacity-70',
-        selected && 'ring-2 ring-focus ring-offset-2 ring-offset-paper',
+        selected && 'border-focus ring-2 ring-focus/30',
       )}
     >
-      {selecting && (
-        <span className={cn('flex size-5 shrink-0 items-center justify-center rounded-md border-2', selected ? 'border-focus bg-focus text-white' : 'border-line-strong')}>
-          {selected && <Check className="size-3.5" strokeWidth={3} />}
-        </span>
-      )}
-      <span className={cn('flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl', expired ? 'bg-surface' : 'bg-surface-2')}>
-        {thumb ? <img src={thumb} alt="" className="size-full object-cover" /> : <SectionIcon section={item.section} className={cn('size-6', expired ? 'text-expired' : 'text-muted')} />}
+      {selecting && <Tick on={selected} />}
+      <span className="relative flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-surface-2">
+        {thumb ? <img src={thumb} alt="" draggable={false} className="size-full object-cover" /> : <SectionIcon section={item.section} className="size-6 text-muted" />}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium">{item.name}</span>
-        <span className="mt-0.5 block truncate text-[13px] text-muted">
-          {[item.strength, item.brand, item.unit ? quantityLabel(item.quantity, item.unit) : item.quantity > 1 && `×${item.quantity}`, packLabel(item)].filter(Boolean).join(', ')}
-        </span>
-        <span className="mt-1.5 flex items-center justify-between gap-2">
-          <span className={cn('truncate text-[13px] font-medium tabular', TONE[item.derived].text)}>
-            {item.derived === 'disposed' ? `Disposed ${item.disposedAt ? format(parseISO(item.disposedAt), 'MMM d') : ''}` : describeExpiry(item.expiryDate, now)}
-          </span>
-          <ItemBadge status={item.derived} />
+        <span className="block truncate text-[15px] font-semibold tracking-tight">{item.name}</span>
+        <span className="mt-0.5 block truncate text-[13px] text-muted">{itemSubtitle(item) || item.category || SECTIONS[item.section].kind}</span>
+        <span className={cn('mt-1.5 flex items-center gap-1.5 truncate text-[13px] font-medium tabular', TONE[item.derived].text)}>
+          <span className={cn('size-1.5 shrink-0 rounded-full', expired ? 'bg-expired' : TONE[item.derived].dot)} />
+          {expiryText(item, now)}
         </span>
       </span>
+      {!selecting && <ChevronRight className="size-4 shrink-0 text-muted/70" />}
     </button>
+  );
+}
+
+function ItemTile({ item, now, selecting, selected, onClick, onPeek }: CardProps) {
+  const expired = item.derived === 'expired';
+  const thumb = item.images.find((i) => i.thumb)?.thumb;
+  const press = useLongPress(onPeek);
+  return (
+    <button
+      onClick={onClick}
+      {...press}
+      aria-pressed={selecting ? selected : undefined}
+      className={cn(
+        'pressable group flex w-full min-w-0 flex-col overflow-hidden rounded-3xl border bg-surface p-1.5 text-left shadow-soft hover:shadow-float',
+        expired ? 'border-expired/40' : 'border-line hover:border-line-strong',
+        item.derived === 'disposed' && 'opacity-70',
+        selected && 'border-focus ring-2 ring-focus/30',
+      )}
+    >
+      <span className={cn('relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-[18px]', thumb ? 'bg-surface-2' : SECTIONS[item.section].tone)}>
+        {thumb ? (
+          <img src={thumb} alt="" draggable={false} className="size-full object-cover transition-transform duration-500 group-hover:scale-[1.04]" />
+        ) : (
+          <SectionIcon section={item.section} className="size-8 opacity-80" />
+        )}
+        <span className="absolute top-2 left-2"><ItemBadge status={item.derived} /></span>
+        {selecting && <span className="absolute top-2 right-2"><Tick on={selected} /></span>}
+      </span>
+      <span className="min-w-0 px-2 pt-2.5 pb-2">
+        <span className="block truncate text-[14.5px] font-semibold tracking-tight">{item.name}</span>
+        <span className="mt-0.5 block truncate text-[12.5px] text-muted">{itemSubtitle(item) || item.category || SECTIONS[item.section].kind}</span>
+        <span className={cn('mt-1.5 block truncate text-[12.5px] font-medium tabular', TONE[item.derived].text)}>{expiryText(item, now)}</span>
+      </span>
+    </button>
+  );
+}
+
+function ItemPeek({
+  item,
+  now,
+  onClose,
+  onOpen,
+  onSelect,
+  onDisposed,
+  onDelete,
+}: {
+  item: ItemView | null;
+  now: Date;
+  onClose: () => void;
+  onOpen: (i: ItemView) => void;
+  onSelect: (i: ItemView) => void;
+  onDisposed: (i: ItemView, disposed: boolean) => void;
+  onDelete: (i: ItemView) => void;
+}) {
+  if (!item) return null;
+  const cfg = SECTIONS[item.section];
+  const thumb = item.images.find((i) => i.thumb)?.thumb;
+  const disposed = item.derived === 'disposed';
+  const facts = [
+    ['Expires', format(parseISO(item.expiryDate), 'MMM d, yyyy')],
+    [cfg.categoryLabel, item.category],
+    ['Quantity', quantityLabel(item.quantity, item.unit)],
+    [cfg.fields.storage ? 'Kept in' : cfg.brandLabel, cfg.fields.storage ? item.storage : item.brand],
+  ].filter(([, v]) => v);
+  return (
+    <Peek
+      open
+      onClose={onClose}
+      actions={[
+        { label: 'Open', icon: <Maximize2 className="size-[18px]" />, onSelect: () => onOpen(item) },
+        { label: 'Edit', icon: <Pencil className="size-[18px]" />, onSelect: () => openItemDialog(item.section, item.id) },
+        disposed
+          ? { label: 'Move back', icon: <ArchiveRestore className="size-[18px]" />, onSelect: () => onDisposed(item, false) }
+          : { label: 'Mark disposed', icon: <Archive className="size-[18px]" />, onSelect: () => onDisposed(item, true) },
+        { label: 'Select', icon: <CheckSquare className="size-[18px]" />, onSelect: () => onSelect(item) },
+        { label: 'Delete', icon: <Trash2 className="size-[18px]" />, onSelect: () => onDelete(item), danger: true },
+      ]}
+    >
+      <div className={cn('relative flex aspect-[16/10] items-center justify-center', thumb ? 'bg-surface-2' : cfg.tone)}>
+        {thumb ? <img src={thumb} alt="" className="size-full object-cover" /> : <SectionIcon section={item.section} className="size-12 opacity-80" />}
+        <span className="absolute top-3 left-3"><ItemBadge status={item.derived} /></span>
+      </div>
+      <div className="p-5">
+        <h2 className="font-display text-xl font-semibold tracking-tight wrap-anywhere">{item.name}</h2>
+        {itemSubtitle(item) && <p className="mt-0.5 text-sm text-muted">{itemSubtitle(item)}</p>}
+        <p className={cn('mt-3 font-display text-lg font-semibold tracking-tight tabular', TONE[item.derived].text)}>{expiryText(item, now)}</p>
+        <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm">
+          {facts.map(([k, v]) => (
+            <div key={k} className="min-w-0">
+              <dt className="text-xs text-muted">{k}</dt>
+              <dd className="truncate font-medium tabular">{v}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </Peek>
   );
 }
 
