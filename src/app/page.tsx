@@ -2,8 +2,7 @@
 
 import Link from 'next/link';
 import { addMonths, differenceInCalendarDays, format, startOfMonth } from 'date-fns';
-import { AlertTriangle, ArrowUpRight, Bell, CloudUpload, FileWarning, ScanLine, ShieldCheck } from 'lucide-react';
-import { motion } from 'motion/react';
+import { AlertTriangle, ArrowUpRight, ChevronRight, Bell, CloudUpload, FileWarning, ScanLine, ShieldCheck } from 'lucide-react';
 import { formatMoney, openAddPurchase, openItemDialog, useAllItems, useNow, useProducts, useSettings, type ItemView, type ProductView } from '@/lib/hooks';
 import { SECTIONS, SECTION_LIST } from '@/lib/items';
 import { describeExpiry } from '@/lib/item-rules';
@@ -137,11 +136,14 @@ function ShelfTile({
       href={href}
       className={cn(
         'group flex flex-col rounded-2xl border p-5 shadow-soft transition-[border,transform,box-shadow] hover:-translate-y-0.5 hover:shadow-float',
-        bad ? 'border-expired bg-expired-soft' : 'border-line bg-surface hover:border-line-strong',
+        bad ? 'border-expired/40 bg-surface hover:border-expired' : 'border-line bg-surface hover:border-line-strong',
       )}
     >
       <div className="flex items-center justify-between">
-        <span className={cn('flex size-10 items-center justify-center rounded-xl', bad ? 'bg-expired text-white' : tone)}>{icon}</span>
+        <span className={cn('relative flex size-10 items-center justify-center rounded-xl', tone)}>
+          {icon}
+          {bad && <span className="absolute -top-1 -right-1 size-3 rounded-full border-2 border-surface bg-expired" />}
+        </span>
         <ArrowUpRight className="size-4 text-muted transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
       </div>
       <div className="mt-4 text-[15px] font-medium">{title}</div>
@@ -224,13 +226,10 @@ function Horizon({ products, now, soonDays }: { products: ProductView[]; now: Da
           const x = Math.max(0, (differenceInCalendarDays(parseDay(p.expiryDate), start) / span) * 100);
           const tone = STATUS_TONE[p.derived];
           return (
-            <motion.div
+            <div
               key={p.id}
-              initial={{ opacity: 0, scale: 0.4 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ delay: 0.15 + i * 0.05, type: 'spring', stiffness: 400, damping: 22 }}
-              className="group absolute top-1/2"
-              style={{ left: `${x}%`, marginTop: i % 2 ? 4 : -22 }}
+              className="anim-pop group absolute top-1/2"
+              style={{ left: `${x}%`, marginTop: i % 2 ? 4 : -22, animationDelay: `${150 + i * 50}ms` }}
             >
               <Link
                 href={`/purchases/view?id=${p.id}`}
@@ -240,7 +239,7 @@ function Horizon({ products, now, soonDays }: { products: ProductView[]; now: Da
               <div className="pointer-events-none absolute bottom-full left-0 z-10 mb-2 -translate-x-1/2 rounded-lg bg-ink px-2.5 py-1.5 text-xs whitespace-nowrap text-paper opacity-0 shadow-float transition-opacity group-hover:opacity-100">
                 {p.name}, {format(parseDay(p.expiryDate), 'MMM d')}
               </div>
-            </motion.div>
+            </div>
           );
         })}
       </div>
@@ -276,7 +275,7 @@ function Attention({
     ...items.filter((i) => i.derived === 'expired').sort(byExpiry).map((i) => ({
       key: `i${i.id}`, href: `${SECTIONS[i.section].path}?item=${i.id}`, name: i.name, bad: true,
       text: `${SECTIONS[i.section].kind}, ${describeExpiry(i.expiryDate, now).toLowerCase()}`,
-      icon: <AlertTriangle className="size-4 text-white" />,
+      icon: <AlertTriangle className="size-4 text-expired" />,
     })),
     ...items.filter((i) => i.derived === 'expiring').sort(byExpiry).map((i) => ({
       key: `i${i.id}`, href: `${SECTIONS[i.section].path}?item=${i.id}`, name: i.name,
@@ -301,12 +300,13 @@ function Attention({
     <ul className="flex flex-col gap-px overflow-hidden rounded-2xl border border-line bg-line">
       {rows.map((row) => (
         <li key={row.key}>
-          <Link href={row.href} className={cn('flex items-center gap-3 px-4 py-3 transition-colors', row.bad ? 'bg-expired text-white hover:opacity-95' : 'bg-surface hover:bg-surface-2')}>
-            {row.icon}
+          <Link href={row.href} className={cn('flex items-center gap-3 px-4 py-3 transition-colors', row.bad ? 'bg-expired-soft hover:brightness-[0.98]' : 'bg-surface hover:bg-surface-2')}>
+            <span className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg', row.bad ? 'bg-surface' : 'bg-surface-2')}>{row.icon}</span>
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm font-medium">{row.name}</div>
-              <div className={cn('text-[13px]', row.bad ? 'text-white/85' : 'text-muted')}>{row.text}</div>
+              <div className={cn('text-[13px]', row.bad ? 'font-medium text-expired' : 'text-muted')}>{row.text}</div>
             </div>
+            <ChevronRight className="size-4 shrink-0 text-muted" />
           </Link>
         </li>
       ))}

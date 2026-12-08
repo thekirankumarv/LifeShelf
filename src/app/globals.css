@@ -147,6 +147,23 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   );
 }
 
+@keyframes fade-in {
+  from { opacity: 0; }
+}
+@keyframes sheet-in {
+  from { opacity: 0; transform: translateY(40px); }
+}
+@keyframes pop-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.96); }
+}
+@keyframes grow {
+  from { width: 0; }
+}
+.anim-fade { animation: fade-in 0.2s ease-out both; }
+.anim-sheet { animation: sheet-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.anim-pop { animation: pop-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.anim-grow { animation: grow 0.8s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

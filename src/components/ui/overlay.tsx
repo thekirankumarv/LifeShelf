@@ -1,6 +1,5 @@
 'use client';
 
-import { AnimatePresence, motion } from 'motion/react';
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Button, IconButton, cn } from '@/components/ui/primitives';
@@ -81,27 +80,16 @@ export function Dialog({
   }, [open]);
 
   return (
-    <AnimatePresence>
-      {open && (
+    open && (
         <div className="fixed inset-0 z-[80] flex items-end justify-center sm:items-center sm:p-6">
-          <motion.div
-            className="absolute inset-0 bg-[#0b1018]/45 backdrop-blur-[2px]"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={dismiss}
-          />
-          <motion.div
+          <div className="anim-fade absolute inset-0 bg-[#0b1018]/45 backdrop-blur-[2px]" onClick={dismiss} />
+          <div
             ref={panel}
             role="dialog"
             aria-modal="true"
             tabIndex={-1}
-            initial={{ opacity: 0, y: 40 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 24 }}
-            transition={{ type: 'spring', damping: 30, stiffness: 380 }}
             className={cn(
-              'relative flex max-h-[92dvh] w-full flex-col rounded-t-3xl border border-line bg-surface text-ink shadow-float outline-none sm:rounded-3xl',
+              'anim-sheet relative flex max-h-[92dvh] w-full flex-col rounded-t-3xl border border-line bg-surface text-ink shadow-float outline-none sm:rounded-3xl',
               size === 'sm' && 'sm:max-w-md',
               size === 'md' && 'sm:max-w-lg',
               size === 'lg' && 'sm:max-w-2xl',
@@ -124,10 +112,9 @@ export function Dialog({
                 {footer}
               </div>
             )}
-          </motion.div>
+          </div>
         </div>
-      )}
-    </AnimatePresence>
+      )
   );
 }
 
@@ -209,24 +196,18 @@ export function Toaster() {
       aria-live="polite"
       className="pointer-events-none fixed inset-x-0 bottom-24 z-[90] flex flex-col items-center gap-2 px-4 lg:bottom-6"
     >
-      <AnimatePresence>
-        {list.map((t) => (
-          <motion.div
+      {list.map((t) => (
+          <div
             key={t.id}
-            layout
-            initial={{ opacity: 0, y: 12, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.98 }}
             className={cn(
-              'pointer-events-auto flex max-w-md items-center gap-2.5 rounded-xl px-4 py-2.5 text-sm font-medium shadow-float',
+              'anim-pop pointer-events-auto flex max-w-md items-center gap-2.5 rounded-xl px-4 py-2.5 text-sm font-medium shadow-float',
               t.tone === 'error' ? 'bg-expired text-white' : 'bg-ink text-paper',
             )}
           >
             {t.tone === 'ok' && <span className="size-1.5 rounded-full bg-covered" />}
             {t.text}
-          </motion.div>
+          </div>
         ))}
-      </AnimatePresence>
     </div>
   );
 }

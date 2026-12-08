@@ -2,7 +2,6 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { motion } from 'motion/react';
 import { Bell, CloudOff, House, Plus, Settings, ShieldCheck } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { formatDistanceToNowStrict } from 'date-fns';
@@ -68,16 +67,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 href={href}
                 className={cn(
                   'relative flex h-10 items-center gap-3 rounded-xl px-3 text-[14.5px] font-medium transition-colors',
-                  active ? 'text-ink' : 'text-muted hover:bg-surface-2 hover:text-ink',
+                  active ? 'bg-surface-2 text-ink' : 'text-muted hover:bg-surface-2 hover:text-ink',
                 )}
               >
-                {active && (
-                  <motion.span
-                    layoutId="nav-active"
-                    className="absolute inset-0 rounded-xl bg-surface-2"
-                    transition={{ type: 'spring', stiffness: 500, damping: 40 }}
-                  />
-                )}
                 <Icon className="relative size-[18px]" />
                 <span className="relative">{label}</span>
                 {badges[href]?.n > 0 && (

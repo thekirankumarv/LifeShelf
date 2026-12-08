@@ -257,7 +257,7 @@ function ItemCard({ item, now, selecting, selected, onClick }: { item: ItemView;
       <span className="min-w-0 flex-1">
         <span className="block truncate font-medium">{item.name}</span>
         <span className="mt-0.5 block truncate text-[13px] text-muted">
-          {[item.strength, item.brand, quantityLabel(item.quantity, item.unit), packLabel(item)].filter(Boolean).join(', ')}
+          {[item.strength, item.brand, item.unit ? quantityLabel(item.quantity, item.unit) : item.quantity > 1 && `×${item.quantity}`, packLabel(item)].filter(Boolean).join(', ')}
         </span>
         <span className="mt-1.5 flex items-center justify-between gap-2">
           <span className={cn('truncate text-[13px] font-medium tabular', TONE[item.derived].text)}>

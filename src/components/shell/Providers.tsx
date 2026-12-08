@@ -31,7 +31,10 @@ export default function Providers({ children }: { children: ReactNode }) {
   const { hasToken } = useAuth();
 
   useEffect(() => {
-    void initDB();
+    // Ask once data exists: browsers may otherwise clear LifeShelf's storage when space runs low.
+    void initDB()
+      .then(async () => (await db.products.count()) + (await db.items.count()) > 0 && !(await navigator.storage?.persisted?.()) && navigator.storage?.persist?.())
+      .catch(() => undefined);
     // App icon shortcuts: /?add=scan or /?add=manual
     const add = new URLSearchParams(location.search).get('add');
     if (add === 'scan' || add === 'manual') {
@@ -44,7 +47,9 @@ export default function Providers({ children }: { children: ReactNode }) {
     const check = () => void runReminderCheck();
     // Uploads first, so the backup records the Drive ids of freshly uploaded files.
     const sync = () => void syncPendingUploads().finally(() => runAutoBackup());
-    const onVisible = () => document.visibilityState === 'visible' && (check(), sync(), void reloadIfUpdated());
+    // Leaving the app is the last chance to back up recent edits.
+    const onVisible = () =>
+      document.visibilityState === 'visible' ? (check(), sync(), void reloadIfUpdated()) : void runAutoBackup();
     check();
     sync();
     const timer = setInterval(check, 60_000);

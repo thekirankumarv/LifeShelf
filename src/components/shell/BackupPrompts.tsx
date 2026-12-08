@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { CloudOff, History, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
-import { googleSignIn, getAccessToken, useAuth } from '@/lib/google/auth';
+import { googleSignIn, hasDriveAccess, useAuth } from '@/lib/google/auth';
 import { markDecided, refreshBackupState, runAutoBackup, useBackupState } from '@/lib/backup/autobackup';
 import { describeContents, fetchDriveBackup, listDriveBackups, localContents, restoreBackup, saveBackupToDrive } from '@/lib/backup/backup';
 import { updateSettings } from '@/lib/db';
@@ -26,7 +26,7 @@ export function RestoreOffer({ hasPurchases }: { hasPurchases: boolean }) {
   const restore = async () => {
     setBusy(true);
     try {
-      if (!getAccessToken()) await googleSignIn();
+      if (!hasDriveAccess()) await googleSignIn();
       const root = googleDriveFolderId ? { id: googleDriveFolderId, name: undefined } : await findExistingRoot();
       if (!root) {
         toast('No LifeShelf backups were found in this Google account.', 'error');

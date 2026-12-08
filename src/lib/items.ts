@@ -2,7 +2,7 @@
 
 import { db, uid, type AppSettings, type Item, type ItemImage, type ItemSection } from '@/lib/db';
 import { deleteDriveFile, downloadDriveFile } from '@/lib/google/drive';
-import { getAccessToken } from '@/lib/google/auth';
+import { hasDriveAccess } from '@/lib/google/auth';
 import { isImage, toJpeg } from '@/lib/files';
 import { PackageOpen, Pill, Sparkles, type LucideIcon } from 'lucide-react';
 
@@ -188,7 +188,7 @@ function queueTrash(fileIds: string[]) {
 
 /** Moves queued photos to the Drive bin. Called with each upload sync. */
 export async function flushDriveTrash() {
-  if (!getAccessToken() || !navigator.onLine) return;
+  if (!hasDriveAccess() || !navigator.onLine) return;
   let queued: string[];
   try {
     queued = JSON.parse(localStorage.getItem(TRASH_KEY) ?? '[]');

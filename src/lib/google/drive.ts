@@ -1,6 +1,6 @@
 'use client';
 
-import { getAccessToken, invalidateAccessToken } from '@/lib/google/auth';
+import { ensureAccessToken, hasDriveAccess, invalidateAccessToken } from '@/lib/google/auth';
 
 const API = 'https://www.googleapis.com/drive/v3/files';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
@@ -36,8 +36,8 @@ export interface DriveFile {
   capabilities?: { canAddChildren?: boolean; canEdit?: boolean };
 }
 
-async function driveFetch(url: string, init: RequestInit = {}): Promise<Response> {
-  const token = getAccessToken();
+async function driveFetch(url: string, init: RequestInit = {}, retry = true): Promise<Response> {
+  const token = await ensureAccessToken();
   if (!token) throw new DriveAuthError();
   const res = await fetch(url, {
     ...init,
@@ -45,6 +45,8 @@ async function driveFetch(url: string, init: RequestInit = {}): Promise<Response
   });
   if (res.status === 401) {
     invalidateAccessToken();
+    // A server session hands out a fresh token, so a token revoked early gets one retry.
+    if (retry && hasDriveAccess()) return driveFetch(url, init, false);
     throw new DriveAuthError();
   }
   if (!res.ok) {

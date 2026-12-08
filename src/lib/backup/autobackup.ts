@@ -5,7 +5,7 @@ import { db, getSettings } from '@/lib/db';
 import { buildBackup, listDriveBackups, saveBackupToDrive, type BackupFile } from '@/lib/backup/backup';
 import { selectBackupsToPrune, shouldAutoBackup } from '@/lib/backup/backup-rules';
 import { DriveAuthError, deleteDriveFile } from '@/lib/google/drive';
-import { getAccessToken, useAuth } from '@/lib/google/auth';
+import { hasDriveAccess, useAuth } from '@/lib/google/auth';
 import { syncPendingUploads } from '@/lib/documents';
 
 // Bookkeeping lives in localStorage, not the database, so recording a backup never counts as a change to back up.
@@ -111,7 +111,7 @@ export async function runAutoBackup({ force = false } = {}): Promise<'saved' | '
   try {
     const settings = await getSettings();
     const rootId = settings.googleDriveFolderId;
-    const driveReady = !!rootId && !!getAccessToken();
+    const driveReady = !!rootId && !!hasDriveAccess();
     if (driveReady && navigator.onLine && !state.decided && !force) {
       // First device for this Drive: nothing to restore, so backups can start right away.
       const existing = await listDriveBackups(rootId!);
@@ -168,7 +168,7 @@ type EraseRisk = { pendingFiles: number; unsavedSince: number | null; purchases:
  */
 export async function prepareForErase(): Promise<EraseRisk> {
   const purchases = (await db.products.count()) + (await db.items.count());
-  if (purchases > 0 && getAccessToken() && navigator.onLine) {
+  if (purchases > 0 && hasDriveAccess() && navigator.onLine) {
     await syncPendingUploads().catch(() => undefined);
     await runAutoBackup({ force: true });
   }

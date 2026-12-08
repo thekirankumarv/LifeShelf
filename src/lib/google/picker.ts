@@ -1,6 +1,6 @@
 'use client';
 
-import { getAccessToken } from '@/lib/google/auth';
+import { ensureAccessToken } from '@/lib/google/auth';
 import { DriveAuthError } from '@/lib/google/drive';
 
 type PickerNS = {
@@ -44,7 +44,7 @@ function loadPicker(): Promise<PickerNS> {
 
 /** Opens Google's folder picker. Picking grants the app access under the drive.file scope. */
 export async function pickDriveFolder(): Promise<{ id: string; name: string } | null> {
-  const token = getAccessToken();
+  const token = await ensureAccessToken();
   if (!token) throw new DriveAuthError();
   const picker = await loadPicker();
   const view = new picker.DocsView(picker.ViewId.FOLDERS);

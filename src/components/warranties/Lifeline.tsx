@@ -1,7 +1,6 @@
 'use client';
 
 import { format } from 'date-fns';
-import { motion } from 'motion/react';
 import type { Product } from '@/lib/db';
 import { coverageUsed, parseDay, type WarrantyStatus } from '@/lib/warranty';
 import { STATUS_TONE, cn } from '@/components/ui/primitives';
@@ -29,12 +28,7 @@ export default function Lifeline({
     <div className={cn('w-full', tone.text)}>
       <div className={cn('relative w-full overflow-hidden rounded-full bg-surface-2', size === 'sm' ? 'h-1.5' : 'h-3')}>
         <div className="hatch absolute inset-y-0 left-0" style={{ width: `${used * 100}%` }} />
-        <motion.div
-          className={cn('absolute inset-y-0 right-0 rounded-full', tone.bar)}
-          initial={{ width: 0 }}
-          animate={{ width: `${(1 - used) * 100}%` }}
-          transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
-        />
+        <div className={cn('anim-grow absolute inset-y-0 right-0 rounded-full', tone.bar)} style={{ width: `${(1 - used) * 100}%` }} />
         {extendedFrom !== null && (
           <div className="absolute inset-y-0 w-0.5 bg-surface" style={{ left: `${extendedFrom * 100}%` }} />
         )}

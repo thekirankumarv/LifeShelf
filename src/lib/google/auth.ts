@@ -7,6 +7,8 @@ const CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? '';
 const SCOPES = 'openid email profile https://www.googleapis.com/auth/drive.file';
 const TOKEN_KEY = 'mw.driveToken';
 const PROFILE_KEY = 'mw.profile';
+// Set while this browser holds a server session (refresh token cookie), so Drive counts as connected offline too.
+const LINKED_KEY = 'mw.linked';
 // Leave a margin so a request never starts with a token about to expire.
 const EXPIRY_MARGIN_MS = 5 * 60 * 1000;
 
@@ -29,6 +31,8 @@ type AuthState = {
 
 let state: AuthState = { ready: false, user: null, hasToken: false, mismatch: null };
 let pending: Pending | null = null;
+/** Whether the server keeps refresh tokens (GOOGLE_CLIENT_SECRET set). Without it, sign-in falls back to 1-hour tokens. */
+let server: 'unknown' | 'on' | 'off' = 'unknown';
 const listeners = new Set<() => void>();
 
 function emit(next: Partial<AuthState>) {
@@ -50,12 +54,20 @@ function readToken(): string | null {
   return t && Date.now() < t.exp ? t.token : null;
 }
 
+const isLinked = () => localStorage.getItem(LINKED_KEY) === '1';
+
 let started = false;
 function start() {
   if (started || typeof window === 'undefined') return;
   started = true;
-  emit({ ready: true, user: readJson<Profile>(localStorage, PROFILE_KEY), hasToken: !!readToken() });
-  void loadGis().catch(() => undefined);
+  emit({ ready: true, user: readJson<Profile>(localStorage, PROFILE_KEY), hasToken: !!readToken() || isLinked() });
+  const params = new URLSearchParams(location.search);
+  const result = params.get('auth');
+  if (result) {
+    params.delete('auth');
+    history.replaceState(history.state, '', `${location.pathname}${params.size ? `?${params}` : ''}${location.hash}`);
+    void finishServerSignIn(result);
+  } else void ensureAccessToken();
 }
 
 const SERVER_STATE: AuthState = { ready: false, user: null, hasToken: false, mismatch: null };
@@ -130,30 +142,123 @@ async function fetchProfile(token: string): Promise<Profile> {
   return { uid: p.sub, email: p.email, name: p.name, picture: p.picture };
 }
 
-function commit({ profile, token, expiresIn }: Pending) {
+const storeToken = (token: string, expiresIn: number) =>
   localStorage.setItem(TOKEN_KEY, JSON.stringify({ token, exp: Date.now() + expiresIn * 1000 - EXPIRY_MARGIN_MS }));
+
+function commit({ profile, token, expiresIn }: Pending) {
+  storeToken(token, expiresIn);
   localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+  if (server === 'on') localStorage.setItem(LINKED_KEY, '1');
   emit({ user: profile, hasToken: true, mismatch: null });
 }
 
+/* ---------- Server session: refresh tokens kept in an httpOnly cookie ---------- */
+
+type ServerToken = { accessToken: string; expiresIn: number; sub: string };
+
+/** null: signed out on the server, or it isn't configured. Throws when the server can't be reached. */
+async function fetchServerToken(): Promise<ServerToken | null> {
+  const res = await fetch('/api/auth/token', { method: 'POST' });
+  if (res.status === 501) {
+    server = 'off';
+    return null;
+  }
+  server = 'on';
+  if (res.status === 401) return null;
+  if (!res.ok) throw new Error('Google sign-in is unavailable right now.');
+  return (await res.json()) as ServerToken;
+}
+
+function unlink() {
+  localStorage.removeItem(LINKED_KEY);
+  localStorage.removeItem(TOKEN_KEY);
+  if (state.hasToken) emit({ hasToken: false });
+}
+
+const endServerSession = () => {
+  unlink();
+  return fetch('/api/auth/logout', { method: 'POST' }).then(() => undefined, () => undefined);
+};
+
+let refreshing: Promise<string | null> | null = null;
+
+/** A valid Drive token, refreshed through the server when needed. null means the user has to sign in again. */
+export function ensureAccessToken(): Promise<string | null> {
+  if (state.mismatch) return Promise.resolve(null);
+  const cached = readToken();
+  if (cached) return Promise.resolve(cached);
+  if (server === 'off') return Promise.resolve((unlink(), null));
+  refreshing ??= (async () => {
+    try {
+      const t = await fetchServerToken();
+      // A session for another account than the one this device belongs to is never used.
+      const owner = state.user?.uid ?? (await db.settings.get(1))?.ownerUid;
+      if (!t || (owner && t.sub !== owner)) {
+        if (t) await endServerSession();
+        else unlink();
+        return null;
+      }
+      storeToken(t.accessToken, t.expiresIn);
+      localStorage.setItem(LINKED_KEY, '1');
+      if (!state.hasToken) emit({ hasToken: true });
+      return t.accessToken;
+    } catch {
+      return null;
+    }
+  })().finally(() => (refreshing = null));
+  return refreshing;
+}
+
+const SIGN_IN_ERRORS: Record<string, string> = {
+  cancelled: 'Google sign-in was cancelled.',
+  scope: 'LifeShelf needs permission to save its own files in your Drive. Sign in again and allow it.',
+  unavailable: 'Google sign-in is not configured on the server.',
+  failed: 'Google sign-in failed. Try again.',
+};
+
+/** Back from Google's sign-in page: load the new session and run the same account checks as a popup sign-in. */
+async function finishServerSignIn(result: string) {
+  const { toast } = await import('@/components/ui/overlay');
+  if (result !== 'ok') return toast(SIGN_IN_ERRORS[result] ?? SIGN_IN_ERRORS.failed, 'error');
+  try {
+    const t = await fetchServerToken();
+    if (!t) throw new Error(SIGN_IN_ERRORS.failed);
+    await adopt({ profile: await fetchProfile(t.accessToken), token: t.accessToken, expiresIn: t.expiresIn });
+    toast('Google Drive connected');
+  } catch (e) {
+    toast((e as Error).message, 'error');
+  }
+}
+
+async function adopt(next: Pending) {
+  const settings = await db.settings.get(1);
+  if (settings?.ownerUid && settings.ownerUid !== next.profile.uid) {
+    pending = next;
+    emit({ mismatch: { ownerEmail: settings.ownerEmail ?? 'another account', newEmail: next.profile.email } });
+    throw new AccountMismatchError();
+  }
+  if (!settings?.ownerUid) await claimDevice(next.profile);
+  commit(next);
+}
+
 /**
- * Signs in (or reconnects Drive). Must run from a click: Google opens a popup.
+ * Signs in (or reconnects Drive). Must run from a click. With the server configured this leaves for Google's
+ * sign-in page and comes back to the same page; otherwise Google opens a popup for a 1-hour token.
  * Local data belongs to the first account that signs in on this device; another account is held back until the
  * person chooses what to do, so nothing of one account is ever written to another account's Drive.
  */
 export async function googleSignIn(): Promise<Profile> {
   if (!CLIENT_ID) throw new Error('Google sign-in is not configured. Set NEXT_PUBLIC_GOOGLE_CLIENT_ID.');
+  if (server === 'unknown') await fetchServerToken().catch(() => undefined);
+  if (server === 'on') {
+    const hint = state.user?.email ? `&hint=${encodeURIComponent(state.user.email)}` : '';
+    location.assign(new URL(`/api/auth/start?return=${encodeURIComponent(location.pathname + location.search)}${hint}`, location.origin));
+    return new Promise(() => undefined);
+  }
   const gis = await loadGis();
   const { token, expiresIn } = await requestToken(gis, state.user?.email);
   const profile = await fetchProfile(token);
-  const settings = await db.settings.get(1);
-  if (settings?.ownerUid && settings.ownerUid !== profile.uid) {
-    pending = { profile, token, expiresIn };
-    emit({ mismatch: { ownerEmail: settings.ownerEmail ?? 'another account', newEmail: profile.email } });
-    throw new AccountMismatchError();
-  }
-  if (!settings?.ownerUid) await claimDevice(profile);
-  commit({ profile, token, expiresIn });
+  await adopt({ profile, token, expiresIn });
   return profile;
 }
 
@@ -171,6 +276,7 @@ class AccountMismatchError extends Error {
 /** Keeps the other account's data: drops the new sign-in. */
 export function cancelAccountSwitch() {
   pending = null;
+  void endServerSession();
   emit({ mismatch: null });
 }
 
@@ -184,22 +290,23 @@ export async function switchAccountAndErase() {
   commit(next);
 }
 
-/** Cached Drive token, or null when the user needs to reconnect. Never opens a popup. */
-export function getAccessToken(): string | null {
-  if (state.mismatch) return null;
-  const token = readToken();
-  if (!token && state.hasToken) emit({ hasToken: false });
-  return token;
+/** Whether Drive calls can go ahead without asking the user to sign in. */
+export function hasDriveAccess(): boolean {
+  if (state.mismatch) return false;
+  if (readToken() || isLinked()) return true;
+  if (state.hasToken) emit({ hasToken: false });
+  return false;
 }
 
+/** Drops a token Google rejected. A server session stays, so the next call refreshes it. */
 export function invalidateAccessToken() {
   localStorage.removeItem(TOKEN_KEY);
-  emit({ hasToken: false });
+  if (!isLinked()) emit({ hasToken: false });
 }
 
-/** Forgets this session's token. Google access isn't revoked, so LifeShelf keeps access to its own Drive files. */
+/** Forgets this browser's session. Google access isn't revoked, so LifeShelf keeps access to its own Drive files. */
 export function logout() {
-  localStorage.removeItem(TOKEN_KEY);
+  void endServerSession();
   localStorage.removeItem(PROFILE_KEY);
   emit({ user: null, hasToken: false, mismatch: null });
 }

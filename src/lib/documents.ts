@@ -16,7 +16,7 @@ import {
   uploadFileToDrive,
   type DriveMeta,
 } from '@/lib/google/drive';
-import { getAccessToken } from '@/lib/google/auth';
+import { hasDriveAccess } from '@/lib/google/auth';
 import { safeDriveLink } from '@/lib/backup/sanitize';
 import { flushDriveTrash } from '@/lib/items';
 import { documentMeta, ensureLayout, forgetLayout, itemImageMeta, purchaseFolderMeta, purchaseFolderName } from '@/lib/google/vault';
@@ -103,7 +103,7 @@ async function ensureProductFolder(product: Product, rootId: string): Promise<st
 /** Keeps the purchase's Drive folder named after it. Offline or signed out, "Sync now" catches up later. */
 export async function syncProductFolderName(productId: number) {
   const product = await db.products.get(productId);
-  if (!product?.driveFolderId || !getAccessToken() || !navigator.onLine) return;
+  if (!product?.driveFolderId || !hasDriveAccess() || !navigator.onLine) return;
   await updateDriveFile(product.driveFolderId, { name: purchaseFolderName(product), ...purchaseFolderMeta(product) }).catch(() => undefined);
 }
 
@@ -111,7 +111,7 @@ export async function syncProductFolderName(productId: number) {
 export async function tryCreateProductFolder(productId: number) {
   const { googleDriveFolderId } = await getSettings();
   const product = await db.products.get(productId);
-  if (!googleDriveFolderId || !product || !getAccessToken() || !navigator.onLine) return;
+  if (!googleDriveFolderId || !product || !hasDriveAccess() || !navigator.onLine) return;
   await ensureProductFolder(product, googleDriveFolderId).catch(() => undefined);
 }
 
@@ -138,7 +138,7 @@ const lockedUploads = async (): Promise<SyncResult> => (navigator.locks ? naviga
 async function runUploads(): Promise<SyncResult> {
   const result: SyncResult = { uploaded: 0, failed: 0 };
   if (!navigator.onLine) return { ...result, blocked: 'offline' };
-  if (!getAccessToken()) return { ...result, blocked: 'auth' };
+  if (!hasDriveAccess()) return { ...result, blocked: 'auth' };
   const { googleDriveFolderId: rootId } = await getSettings();
   if (!rootId) return { ...result, blocked: 'no-folder' };
 
