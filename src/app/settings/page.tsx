@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import {
   Check,
   ChevronDown,
+  Coffee,
   KeyRound,
   CloudUpload,
   Download,
@@ -136,6 +137,7 @@ export default function SettingsPage() {
           <Section id="help" title="Setup guides" description="Step by step help for each part of LifeShelf.">
             <SettingsGuides />
           </Section>
+          <SupportCard />
           <p className="text-sm text-muted">
             <Link href="/privacy" className="underline underline-offset-2 hover:text-ink">Privacy policy</Link>
             <span className="mx-2">·</span>
@@ -143,6 +145,30 @@ export default function SettingsPage() {
           </p>
         </div>
       </div>
+    </div>
+  );
+}
+
+const COFFEE = 'https://buymeacoffee.com/thekirankumarv';
+
+function SupportCard() {
+  return (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-4 rounded-3xl border border-[#FFDD00]/25 bg-[#FFDD00]/[0.06] px-5 py-5">
+      <div className="flex size-12 shrink-0 items-center justify-center rounded-full bg-[#FFDD00]/15">
+        <Coffee className="size-6 text-[#E6C200] dark:text-[#FFDD00]" />
+      </div>
+      <div className="min-w-0 flex-1 basis-56">
+        <h2 className="font-display text-lg font-semibold tracking-tight">Support the developer</h2>
+        <p className="mt-0.5 text-sm text-muted">LifeShelf is free and built by one developer. If it helps you keep track of your warranties, a coffee keeps it going.</p>
+      </div>
+      <a
+        href={COFFEE}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex shrink-0 items-center gap-2 rounded-full bg-[#FFDD00] px-5 py-2.5 text-sm font-semibold text-black transition-[filter] hover:brightness-95"
+      >
+        <Coffee className="size-4" /> Buy me a coffee
+      </a>
     </div>
   );
 }
