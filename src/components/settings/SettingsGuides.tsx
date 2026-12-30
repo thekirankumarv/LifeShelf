@@ -46,7 +46,7 @@ const GUIDES: { title: string; steps: ReactNode[] }[] = [
     steps: [
       'Automatic backups are on by default. Every change is saved to your Drive within a minute, while Google Drive is connected.',
       'History is kept for you: the latest 10 backups, one a day for a month and one a month for two years. Back up now makes a manual backup that is kept until you delete it.',
-      'Restoring replaces what is on this device. Your current data is backed up first, so you can always switch back. Documents reconnect automatically when you use the same Google account.',
+      'Restoring replaces what is on this device. Your current data is backed up first, so you can always switch back. Documents reconnect automatically when you use the same Google account, except any you deleted: those are gone for good.',
       'Download saves the same backup file to this device, for an extra copy outside Drive.',
     ],
   },
