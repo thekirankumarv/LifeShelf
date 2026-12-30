@@ -11,7 +11,7 @@ Keep track of what you own and when it runs out. LifeShelf brings warranties, me
 **Warranties**
 - Add purchases by scanning a bill (photo or PDF) or by hand. Scanned details are shown for review before saving. Scanning uses each person's own free Gemini API key, added in **Settings → Bill scanning**.
 - Expiry dates are worked out from the purchase date and warranty length. Each warranty shows a timeline of coverage used and left.
-- Invoices, bill photos and warranty cards are stored in a Google Drive folder per purchase. You can preview, download, rename, replace or delete them.
+- Invoices, bill photos and warranty cards are stored in your own Google Drive, in a hidden folder. You can preview, download, rename, replace or delete them.
 - Customer care numbers, service centres, warranty terms, claim history and extended warranties.
 - Reminders before coverage ends: several per purchase, at custom times, with optional repeats.
 
@@ -60,7 +60,7 @@ All 43 screens (desktop, tablet, mobile, dark mode and dialogs) are in [`docs/sc
 - [Next.js](https://nextjs.org) 16 (App Router), React 19, TypeScript
 - Tailwind CSS 4, [Motion](https://motion.dev), [Lucide](https://lucide.dev) icons
 - [Dexie](https://dexie.org) over IndexedDB for local data
-- Google Identity Services, Google Drive API and Google Picker
+- Google Identity Services and Google Drive API
 - Gemini API (free tier, each user's own key) for bill scanning
 
 There is no database server, paid storage or backend: the app is static pages talking straight to Google.
@@ -87,14 +87,12 @@ npm run dev                   # http://localhost:3000
 | Variable | Where it is used | Purpose |
 | --- | --- | --- |
 | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | Browser | Google sign-in and Drive access |
-| `NEXT_PUBLIC_GOOGLE_API_KEY` | Browser | Optional. Enables "Choose a folder" (Google Picker) |
-| `NEXT_PUBLIC_GOOGLE_PICKER_APP_ID` | Browser | Optional. Google Cloud project number, for the Picker |
 
 ### Google setup (free)
 
 1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), create an OAuth client ID of type **Web application**. Add `http://localhost:3000` and your production address under **Authorized JavaScript origins**.
-2. Enable the **Google Drive API**. To let people pick an existing folder, also enable the **Google Picker API** and create an API key restricted to your site and the Picker API.
-3. Publish the OAuth consent screen. The app only uses the `drive.file` scope, which is non-sensitive and needs no Google review.
+2. Enable the **Google Drive API**.
+3. Publish the OAuth consent screen. The app uses `drive.appdata` for its hidden folder, and `drive.file` to copy files from the visible folder of earlier versions. Both are non-sensitive.
 4. Bill scanning needs no setup here. Each person creates a free key at [Google AI Studio](https://aistudio.google.com/apikey) and adds it in **Settings → Bill scanning**.
 
 ## Project structure
@@ -114,7 +112,7 @@ src/
     items/                Medicines and groceries: list, detail, add/edit, bulk actions
     settings/             Setup guides
   lib/
-    google/               Sign-in, Drive, Picker, Drive folder layout
+    google/               Sign-in, Drive, file names and earlier backups
     backup/               Backup files, automatic backups, retention rules, input validation
     db.ts                 IndexedDB schema and migrations
     items.ts, item-rules.ts   Medicines and groceries
@@ -130,16 +128,8 @@ docs/screenshots/         Screenshots
 ## How your data is kept
 
 - **On the device:** warranties, medicines, groceries, reminders and settings are stored in the browser's IndexedDB. The app works offline.
-- **In your Google Drive:** documents, photos and backups.
-
-  ```
-  LifeShelf/                      green folder, with a description in Drive
-    READ ME - LifeShelf.txt       explains the folder
-    Warranties/                   a folder per purchase
-    Medicines/                    photos
-    Groceries & Household/        photos
-    Backups/
-  ```
+- **In your Google Drive:** documents, photos and backups, in Drive's hidden app folder. They don't show up when browsing Drive, but count towards its storage. Deleting one is permanent, and removing LifeShelf from Drive's connected apps deletes them all.
+- **From earlier versions:** files in the visible `LifeShelf` folder are copied to the hidden one and checked before the app switches to the copy. The originals are never changed.
 
 - **Backups:**
   - Every change is backed up to Drive automatically within a minute while Drive is connected.
@@ -153,13 +143,12 @@ docs/screenshots/         Screenshots
 - **No shared data store.** Each person's records live in their own browser and their own Drive, and the server keeps nothing.
 - **Bill scanning.** Each person uses their own Gemini API key. It is checked with Google before it is saved, kept only in that browser, and never included in backups. Bills go straight from the device to Google. On Gemini's free tier, Google may use them to improve its products.
 - **One account per device.** Local data belongs to the first Google account that signs in. Another account on the same browser can't send that data to its own Drive. "Sign out and remove data" backs up first, then clears the device.
-- **Restored data is validated.** Backups and Drive metadata are checked field by field. Links may only point to Google Drive.
-- **Strict headers.** A Content-Security-Policy that only allows Google's sign-in, Drive and Picker hosts, plus HSTS, frame blocking, `nosniff` and a limited permissions policy.
+- **Restored data is validated.** Backups and Drive metadata are checked field by field. Unknown fields and links are dropped.
+- **Strict headers.** A Content-Security-Policy that only allows Google's sign-in, Drive and Gemini hosts, plus HSTS, frame blocking, `nosniff` and a limited permissions policy.
 
 ### Before going live
 
 - [ ] Only your production address under the OAuth client's authorized origins
-- [ ] API key restricted to your site and the Google Picker API
 - [ ] OAuth consent screen published
 - [ ] Served over HTTPS (Vercel and Netlify do this by default)
 
@@ -167,7 +156,7 @@ docs/screenshots/         Screenshots
 
 - Browser notifications only appear while LifeShelf is open. Missed alerts show the next time it opens.
 - The Google Drive sign-in lasts about an hour. When it lapses, the app shows that changes are waiting and asks you to reconnect.
-- Chrome can't display HEIC photos, so they show a download option instead. Safari and Google Drive preview them.
+- Chrome can't display HEIC photos, so they show a download option instead. Safari previews them.
 
 ## License
 

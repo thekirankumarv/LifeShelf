@@ -36,7 +36,7 @@ const day = (iso: string) => iso.slice(0, 10);
 const month = (iso: string) => iso.slice(0, 7);
 
 /**
- * Automatic backups to move to the Drive trash. Keeps the newest 10, one per day for 30 days, one per month for
+ * Automatic backups to remove from Drive. Keeps the newest 10, one per day for 30 days, one per month for
  * two years, and the largest backup ever made. Manual backups are never pruned.
  */
 export function selectBackupsToPrune(files: BackupMeta[], now: number, keepNewest = 10): string[] {

@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import { formatDistanceToNowStrict } from 'date-fns';
 import { useAuth, googleSignIn } from '@/lib/google/auth';
 import { useBackupState } from '@/lib/backup/autobackup';
+import { usesDrive } from '@/lib/db';
 import { openAddPurchase, openItemDialog, useAllItems, useOnline, usePendingUploadCount, useProducts, useSettings } from '@/lib/hooks';
 import { Button, cn } from '@/components/ui/primitives';
 import { SECTION_LIST } from '@/lib/items';
@@ -190,7 +191,7 @@ function Logo({ className }: { className?: string }) {
 function SyncStatus({ compact }: { compact?: boolean }) {
   const online = useOnline();
   const { user, hasToken } = useAuth();
-  const { googleDriveFolderId } = useSettings();
+  const driveOn = usesDrive(useSettings());
   const pending = usePendingUploadCount();
   const backup = useBackupState();
 
@@ -209,7 +210,7 @@ function SyncStatus({ compact }: { compact?: boolean }) {
   if (!online) {
     dot = 'bg-muted';
     text = pending ? `Offline, ${pending} file${pending > 1 ? 's' : ''} waiting` : 'Offline, saved on this device';
-  } else if (!googleDriveFolderId) {
+  } else if (!driveOn) {
     dot = 'bg-line-strong';
     text = 'Drive not set up';
     action = (

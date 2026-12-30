@@ -1,7 +1,7 @@
 'use client';
 
 import { db, uid, type AppSettings, type Item, type ItemImage, type ItemSection } from '@/lib/db';
-import { deleteDriveFile, downloadDriveFile } from '@/lib/google/drive';
+import { downloadDriveFile, removeHidden, trashVisible } from '@/lib/google/drive';
 import { hasDriveAccess } from '@/lib/google/auth';
 import { isImage, toJpeg } from '@/lib/files';
 import { PackageOpen, Pill, Sparkles, type LucideIcon } from 'lucide-react';
@@ -37,8 +37,6 @@ interface SectionConfig {
   soonKey: 'medicineSoonDays' | 'groceriesSoonDays' | 'careSoonDays';
   defaultSoonDays: number;
   soonChoices: number[];
-  /** Drive subfolder for photos. */
-  folder: { key: string; name: string; description: string };
   expiredBanner: string;
   expiredAdvice: string;
   empty: string;
@@ -70,7 +68,6 @@ export const SECTIONS: Record<ItemSection, SectionConfig> = {
     soonKey: 'medicineSoonDays',
     defaultSoonDays: 30,
     soonChoices: [7, 14, 30, 60, 90],
-    folder: { key: 'medicines', name: 'Medicines', description: 'Photos of your medicines. Managed by LifeShelf.' },
     expiredBanner: 'Don’t use expired medicine. Dispose of it safely, then mark it as disposed.',
     expiredAdvice: 'Do not use. Dispose of it safely, for example at a pharmacy take-back point.',
     empty: 'Add the medicines in your cabinet to know which are still safe to use.',
@@ -100,7 +97,6 @@ export const SECTIONS: Record<ItemSection, SectionConfig> = {
     soonKey: 'groceriesSoonDays',
     defaultSoonDays: 3,
     soonChoices: [1, 2, 3, 5, 7, 14, 30],
-    folder: { key: 'groceries', name: 'Groceries & Household', description: 'Photos of groceries and household items. Managed by LifeShelf.' },
     expiredBanner: 'Check them, throw out what has gone off, and mark them as disposed.',
     expiredAdvice: 'Check it before use and throw it out if it has gone off.',
     empty: 'Add groceries and household supplies to use them before they expire.',
@@ -130,7 +126,6 @@ export const SECTIONS: Record<ItemSection, SectionConfig> = {
     soonKey: 'careSoonDays',
     defaultSoonDays: 30,
     soonChoices: [7, 14, 30, 60, 90],
-    folder: { key: 'care', name: 'Personal care', description: 'Photos of your skincare, toiletries and cosmetics. Managed by LifeShelf.' },
     expiredBanner: 'Old cosmetics can irritate skin. Replace them, then mark them as disposed.',
     expiredAdvice: 'Past its best. Stop using it on skin, hair or eyes and replace it.',
     empty: 'Add skincare, perfumes and toiletries to know when they have gone off.',
@@ -175,47 +170,52 @@ export async function setDisposed(ids: number[], disposed: boolean) {
   await db.items.where('id').anyOf(ids).modify({ status: disposed ? 'disposed' : 'active', disposedAt });
 }
 
-const TRASH_KEY = 'mw.driveTrash';
+const REMOVE_KEY = 'mw.driveTrash';
+const HIDDEN = 'hidden:';
 
-/** Drive files to move to the bin once Drive is reachable. Kept in localStorage so it survives reloads. */
-function queueTrash(fileIds: string[]) {
-  if (!fileIds.length) return;
+type Stored = { driveFileId: string; hidden?: boolean };
+
+/** Drive files to remove once Drive is reachable. Kept in localStorage so it survives reloads. */
+export function queueRemoval(files: Stored[]) {
+  const ids = files.filter((f) => f.driveFileId).map((f) => (f.hidden ? HIDDEN : '') + f.driveFileId);
+  if (!ids.length) return;
   try {
-    const queued: string[] = JSON.parse(localStorage.getItem(TRASH_KEY) ?? '[]');
-    localStorage.setItem(TRASH_KEY, JSON.stringify([...new Set([...queued, ...fileIds])]));
+    const queued: string[] = JSON.parse(localStorage.getItem(REMOVE_KEY) ?? '[]');
+    localStorage.setItem(REMOVE_KEY, JSON.stringify([...new Set([...queued, ...ids])]));
   } catch {}
 }
 
-/** Moves queued photos to the Drive bin. Called with each upload sync. */
-export async function flushDriveTrash() {
+/** Removes a file from the hidden folder for good, or moves one in the visible folder to the Drive trash. */
+export const removeStored = (f: Stored) => (f.hidden ? removeHidden(f.driveFileId) : trashVisible(f.driveFileId));
+
+/** Removes the queued files. Called with each upload sync. */
+export async function flushRemovals() {
   if (!hasDriveAccess() || !navigator.onLine) return;
   let queued: string[];
   try {
-    queued = JSON.parse(localStorage.getItem(TRASH_KEY) ?? '[]');
+    queued = JSON.parse(localStorage.getItem(REMOVE_KEY) ?? '[]');
   } catch {
     return;
   }
-  const left: string[] = [];
+  const done = new Set<string>();
   for (const id of queued) {
-    // A 404 means it is already gone; anything else is retried next time.
-    await deleteDriveFile(id).catch((e) => (e?.status === 404 ? undefined : left.push(id)));
+    const hidden = id.startsWith(HIDDEN);
+    await removeStored({ hidden, driveFileId: hidden ? id.slice(HIDDEN.length) : id }).then(() => done.add(id), () => undefined);
   }
   try {
-    localStorage.setItem(TRASH_KEY, JSON.stringify(left));
+    const now: string[] = JSON.parse(localStorage.getItem(REMOVE_KEY) ?? '[]');
+    localStorage.setItem(REMOVE_KEY, JSON.stringify(now.filter((id) => !done.has(id))));
   } catch {}
 }
 
-const driveIdsOf = (images: ItemImage[]) => images.filter((i) => i.driveFileId).map((i) => i.driveFileId);
-
-/** Deletes items and their local photos. Their Drive photos go to the Drive bin, now or on the next sync. */
 export async function deleteItems(ids: number[]) {
   const items = await db.items.bulkGet(ids);
   await db.transaction('rw', db.items, db.pendingUploads, async () => {
     await db.pendingUploads.where('itemId').anyOf(ids).delete();
     await db.items.bulkDelete(ids);
   });
-  queueTrash(driveIdsOf(items.flatMap((i) => i?.images ?? [])));
-  await flushDriveTrash();
+  queueRemoval(items.flatMap((i) => i?.images ?? []));
+  await flushRemovals();
 }
 
 const dataUrl = (blob: Blob) =>
@@ -269,8 +269,8 @@ export async function removeItemImage(itemId: number, image: ItemImage) {
       });
     await db.pendingUploads.delete(image.id);
   });
-  queueTrash(driveIdsOf([image]));
-  await flushDriveTrash();
+  queueRemoval([image]);
+  await flushRemovals();
 }
 
 /** Full-size photo: the local copy while it waits to upload, otherwise from Drive. */

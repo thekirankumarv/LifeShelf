@@ -1,10 +1,10 @@
 'use client';
 
 import { useSyncExternalStore } from 'react';
-import { db, getSettings } from '@/lib/db';
+import { db, getSettings, usesDrive } from '@/lib/db';
 import { buildBackup, listDriveBackups, saveBackupToDrive, type BackupFile } from '@/lib/backup/backup';
 import { selectBackupsToPrune, shouldAutoBackup } from '@/lib/backup/backup-rules';
-import { DriveAuthError, deleteDriveFile } from '@/lib/google/drive';
+import { DriveAuthError, removeHidden } from '@/lib/google/drive';
 import { hasDriveAccess, useAuth } from '@/lib/google/auth';
 import { syncPendingUploads } from '@/lib/documents';
 
@@ -110,11 +110,10 @@ export async function runAutoBackup({ force = false } = {}): Promise<'saved' | '
   running = true;
   try {
     const settings = await getSettings();
-    const rootId = settings.googleDriveFolderId;
-    const driveReady = !!rootId && !!hasDriveAccess();
+    const driveReady = usesDrive(settings) && hasDriveAccess();
     if (driveReady && navigator.onLine && !state.decided && !force) {
       // First device for this Drive: nothing to restore, so backups can start right away.
-      const existing = await listDriveBackups(rootId!);
+      const existing = await listDriveBackups();
       if (existing.length === 0) markDecided();
       else set({ driveHasBackups: true });
     }
@@ -140,9 +139,9 @@ export async function runAutoBackup({ force = false } = {}): Promise<'saved' | '
     });
     if (!go) return 'skipped';
     set({ running: true });
-    await saveBackupToDrive(rootId!, 'auto', { ...data, exportedAt: new Date().toISOString() });
+    await saveBackupToDrive('auto', { ...data, exportedAt: new Date().toISOString() });
     remember(hash);
-    await prune(rootId!).catch(() => undefined);
+    await prune().catch(() => undefined);
     return 'saved';
   } catch (e) {
     dirty = true;
@@ -154,10 +153,10 @@ export async function runAutoBackup({ force = false } = {}): Promise<'saved' | '
   }
 }
 
-async function prune(rootId: string) {
-  // Any listing failure throws before anything is trashed.
-  const files = await listDriveBackups(rootId);
-  for (const id of selectBackupsToPrune(files, Date.now())) await deleteDriveFile(id);
+async function prune() {
+  // Any listing failure throws before anything is removed. Backups in the visible folder are left alone.
+  const files = (await listDriveBackups()).filter((b) => !b.earlier);
+  for (const id of selectBackupsToPrune(files, Date.now())) await removeHidden(id);
 }
 
 type EraseRisk = { pendingFiles: number; unsavedSince: number | null; purchases: number };

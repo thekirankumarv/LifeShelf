@@ -24,16 +24,11 @@ export class DriveError extends Error {
 export interface DriveFile {
   id: string;
   name: string;
-  mimeType: string;
   trashed?: boolean;
-  webViewLink?: string;
   size?: string;
   modifiedTime?: string;
-  parents?: string[];
-  description?: string;
   createdTime?: string;
   appProperties?: Record<string, string>;
-  capabilities?: { canAddChildren?: boolean; canEdit?: boolean };
 }
 
 async function driveFetch(url: string, init: RequestInit = {}, retry = true): Promise<Response> {
@@ -57,23 +52,8 @@ async function driveFetch(url: string, init: RequestInit = {}, retry = true): Pr
 }
 
 const json = <T>(res: Response) => res.json() as Promise<T>;
-const FILE_FIELDS = 'id,name,mimeType,trashed,webViewLink,size,modifiedTime,createdTime,parents,description,appProperties';
-
-/** Extra Drive metadata: shown in Drive's details pane (description) or private to this app (appProperties). */
-export interface DriveMeta {
-  description?: string;
-  appProperties?: Record<string, string>;
-  folderColorRgb?: string;
-}
-
-export const createDriveFolder = async (name: string, parentId?: string, meta: DriveMeta = {}) =>
-  json<DriveFile>(
-    await driveFetch(`${API}?fields=${FILE_FIELDS}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, mimeType: FOLDER_MIME, parents: parentId ? [parentId] : undefined, ...meta }),
-    }),
-  );
+const FILE_FIELDS = 'id,name,trashed,size,modifiedTime,createdTime,appProperties';
+const HIDDEN = 'appDataFolder';
 
 /** Drive's multipart and media uploads accept up to 5 MB; anything larger needs a resumable session. */
 const SIMPLE_UPLOAD_MAX = 5 * 1024 * 1024;
@@ -90,9 +70,10 @@ async function resumableUpload(url: string, method: 'POST' | 'PATCH', metadata: 
   return json<DriveFile>(await driveFetch(location, { method: 'PUT', headers: { 'Content-Type': type }, body: file }));
 }
 
-export const uploadFileToDrive = async (file: Blob, name: string, parentId: string, meta: DriveMeta = {}) => {
+/** Saves a file in the hidden folder. */
+export const createHidden = async (file: Blob, name: string) => {
   const url = `${UPLOAD}?uploadType=multipart&fields=${FILE_FIELDS}`;
-  const metadata = { name, parents: [parentId], mimeType: file.type || undefined, ...meta };
+  const metadata = { name, parents: [HIDDEN], mimeType: file.type || undefined };
   if (file.size > SIMPLE_UPLOAD_MAX) return resumableUpload(url, 'POST', metadata, file);
   const form = new FormData();
   form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
@@ -100,80 +81,48 @@ export const uploadFileToDrive = async (file: Blob, name: string, parentId: stri
   return json<DriveFile>(await driveFetch(url, { method: 'POST', body: form }));
 };
 
-export const replaceDriveFile = async (fileId: string, file: Blob) =>
-  file.size > SIMPLE_UPLOAD_MAX
-    ? resumableUpload(`${UPLOAD}/${fileId}?uploadType=media&fields=${FILE_FIELDS}`, 'PATCH', { mimeType: file.type || undefined }, file)
-    : json<DriveFile>(
-    await driveFetch(`${UPLOAD}/${fileId}?uploadType=media&fields=${FILE_FIELDS}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': file.type || 'application/octet-stream' },
-      body: file,
-    }),
-  );
-
-export const updateDriveFile = async (
-  fileId: string,
-  metadata: DriveMeta & { name?: string },
-  move?: { addParents?: string; removeParents?: string },
-) => {
-  const params = new URLSearchParams({ fields: FILE_FIELDS, ...move });
-  return json<DriveFile>(
-    await driveFetch(`${API}/${fileId}?${params}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(metadata),
-    }),
-  );
+export const replaceHidden = async (fileId: string, file: Blob) => {
+  const url = `${UPLOAD}/${fileId}?uploadType=media&fields=${FILE_FIELDS}`;
+  if (file.size > SIMPLE_UPLOAD_MAX) return resumableUpload(url, 'PATCH', { mimeType: file.type || undefined }, file);
+  return json<DriveFile>(await driveFetch(url, { method: 'PATCH', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file }));
 };
 
-export const renameDriveFile = (fileId: string, name: string) => updateDriveFile(fileId, { name });
+/** Hidden files have no trash, so this is permanent. A file that is already gone counts as removed. */
+export const removeHidden = async (fileId: string) => {
+  await driveFetch(`${API}/${fileId}`, { method: 'DELETE' }).catch((e) => {
+    if (!isMissing(e)) throw e;
+  });
+};
 
-export const listDriveFiles = async (query: string) =>
-  (
-    await json<{ files: DriveFile[] }>(
-      await driveFetch(
-        `${API}?q=${encodeURIComponent(query)}&orderBy=createdTime desc&pageSize=1000&fields=files(${FILE_FIELDS})`,
-      ),
-    )
-  ).files;
+async function list(params: Record<string, string>) {
+  const files: DriveFile[] = [];
+  let page: string | undefined;
+  do {
+    const query = new URLSearchParams({ ...params, orderBy: 'createdTime desc', pageSize: '1000', fields: `nextPageToken,files(${FILE_FIELDS})`, ...(page && { pageToken: page }) });
+    const r = await json<{ files: DriveFile[]; nextPageToken?: string }>(await driveFetch(`${API}?${query}`));
+    files.push(...r.files);
+    page = r.nextPageToken;
+  } while (page);
+  return files;
+}
 
-export const getDriveFileMetadata = async (fileId: string) =>
-  json<DriveFile>(await driveFetch(`${API}/${fileId}?fields=${FILE_FIELDS},capabilities(canAddChildren,canEdit)`));
+const quoted = (s: string) => `'${s.replace(/[\\']/g, '\\$&')}'`;
+
+/** Files in the hidden folder, newest first. */
+export const listHidden = (name?: string) => list({ spaces: HIDDEN, ...(name && { q: `name = ${quoted(name)}` }) });
+
+/** Files LifeShelf made in the person's visible Drive. */
+export const listVisible = (q: string) => list({ q });
+
+export const getDriveFileMetadata = async (fileId: string) => json<DriveFile>(await driveFetch(`${API}/${fileId}?fields=${FILE_FIELDS}`));
 
 export const downloadDriveFile = async (fileId: string) => (await driveFetch(`${API}/${fileId}?alt=media`)).blob();
 
-/** Moves to Drive trash (recoverable for 30 days) rather than hard-deleting. */
-export const deleteDriveFile = async (fileId: string) => {
-  await driveFetch(`${API}/${fileId}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ trashed: true }),
+/** For files still in the visible folder: moves them to the Drive trash, where they can be restored for 30 days. */
+export const trashVisible = async (fileId: string) => {
+  await driveFetch(`${API}/${fileId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }) }).catch((e) => {
+    if (!isMissing(e)) throw e;
   });
-  return true;
 };
 
-type FolderCheck = { ok: true; folder: DriveFile } | { ok: false; reason: string };
-
-/** Confirms the id points at a folder the app can reach and write into. */
-export async function validateFolder(folderId: string): Promise<FolderCheck> {
-  try {
-    const folder = await getDriveFileMetadata(folderId);
-    if (folder.mimeType !== FOLDER_MIME) return { ok: false, reason: `"${folder.name}" is a file, not a folder.` };
-    if (folder.trashed) return { ok: false, reason: `"${folder.name}" is in the Drive trash. Restore it or pick another folder.` };
-    if (folder.capabilities?.canAddChildren === false)
-      return { ok: false, reason: `You only have view access to "${folder.name}". Pick a folder you can edit.` };
-    return { ok: true, folder };
-  } catch (e) {
-    if (e instanceof DriveAuthError) throw e;
-    if (e instanceof DriveError && e.status === 404)
-      return { ok: false, reason: 'The folder was not found, or LifeShelf was not given access to it.' };
-    return { ok: false, reason: (e as Error).message };
-  }
-}
-
-export function parseFolderId(input: string): string {
-  const s = input.trim();
-  return s.match(/folders\/([\w-]+)/)?.[1] ?? s.match(/[?&]id=([\w-]+)/)?.[1] ?? s;
-}
-
-export const isFolderMissing = (e: unknown) => e instanceof DriveError && e.status === 404;
+export const isMissing = (e: unknown) => e instanceof DriveError && e.status === 404;

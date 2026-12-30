@@ -8,10 +8,11 @@ const GUIDES: { title: string; steps: ReactNode[] }[] = [
   {
     title: 'Connect Google Drive',
     steps: [
-      'Under Google Drive, select Sign in with Google and allow access to files LifeShelf creates.',
-      'Choose Use a LifeShelf folder. It finds the folder from your other devices, or creates a green LifeShelf folder at the top of your Drive. The folder is checked to make sure it exists, is a folder, is not in the trash, and that you can add files to it.',
-      'Inside are Warranties (one folder per purchase, named like "Dishwasher - Bosch (bought 2025-11-18)"), Medicines and Groceries & Household for photos, and Backups. A READ ME file explains the folder, so it is never mistaken for clutter.',
-      'LifeShelf can only see files it created or folders you picked. The rest of your Drive stays private.'
+      'Under Google Drive, select Sign in with Google and allow both Drive permissions. Then select Use Google Drive.',
+      'Documents, photos and backups are saved in a hidden folder. They don’t show up when you browse Drive, so nothing there is moved or deleted by accident. They still count towards your Drive storage.',
+      'Used LifeShelf before? Files in your visible LifeShelf folder are copied to the hidden one. The originals stay where they are.',
+      'Don’t remove LifeShelf from the connected apps in Drive’s settings while you use it: Google deletes the hidden folder with it.',
+      'LifeShelf can only see files it made. The rest of your Drive stays private.'
     ],
   },
   {
@@ -43,7 +44,7 @@ const GUIDES: { title: string; steps: ReactNode[] }[] = [
   {
     title: 'Back up and restore',
     steps: [
-      'Automatic backups are on by default. Every change is saved to the Backups folder in your Drive within a minute, while Google Drive is connected.',
+      'Automatic backups are on by default. Every change is saved to your Drive within a minute, while Google Drive is connected.',
       'History is kept for you: the latest 10 backups, one a day for a month and one a month for two years. Back up now makes a manual backup that is kept until you delete it.',
       'Restoring replaces what is on this device. Your current data is backed up first, so you can always switch back. Documents reconnect automatically when you use the same Google account.',
       'Download saves the same backup file to this device, for an extra copy outside Drive.',
@@ -54,8 +55,8 @@ const GUIDES: { title: string; steps: ReactNode[] }[] = [
     steps: [
       'On a purchase’s page, drop files into Documents or select Add. Pick a type first: invoice, bill scan, warranty card or other.',
       'Files are saved on this device right away and upload to Drive when you are online and connected.',
-      'Use the menu on a document to preview, download, rename, replace or delete it. Deleted files go to your Drive trash for 30 days.',
-      'If a file is deleted or moved out of reach in Drive, it is marked Missing in Drive. Your purchase details are never lost. Use Upload again to replace it.',
+      'Use the menu on a document to preview, download, rename, replace or delete it. Deleted files are gone for good, so download anything you might need.',
+      'If a file is no longer in Drive, it is marked Missing in Drive. Your purchase details are never lost. Use Upload again to replace it.',
     ],
   },
   {

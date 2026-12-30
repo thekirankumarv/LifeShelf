@@ -18,7 +18,7 @@ export default function PrivacyPage() {
       <h2>Where your information is kept</h2>
       <ul>
         <li><strong>On your device.</strong> Purchases, medicines, groceries, reminders and settings are stored in your browser’s own storage (IndexedDB) on the device you use.</li>
-        <li><strong>In your Google Drive.</strong> If you connect Google Drive, LifeShelf saves your documents, photos and backups in a LifeShelf folder in your own Drive.</li>
+        <li><strong>In your Google Drive.</strong> If you connect Google Drive, LifeShelf saves your documents, photos and backups in a hidden folder in your own Drive. The files don’t show up when you browse Drive, though they use its storage.</li>
         <li>LifeShelf’s developer cannot see, access or recover any of this information.</li>
       </ul>
 
@@ -26,7 +26,8 @@ export default function PrivacyPage() {
       <p>When you sign in with Google, LifeShelf asks for:</p>
       <ul>
         <li><strong>Your name, email address and profile picture</strong> (openid, email, profile), to show who is signed in and to keep one Google account’s data from being saved to another account’s Drive on a shared device.</li>
-        <li><strong>Access to files LifeShelf creates in your Drive</strong> (drive.file), to save and read your documents, photos and backups. LifeShelf cannot see any other files in your Drive.</li>
+        <li><strong>Its own hidden folder in your Drive</strong> (drive.appdata), to save and read your documents, photos and backups.</li>
+        <li><strong>Files LifeShelf made in your Drive</strong> (drive.file), to copy files from the visible folder that earlier versions used. LifeShelf cannot see any other files in your Drive.</li>
       </ul>
       <p>
         This data is used only to provide these features to you. It is never sold, shared with anyone else, used for advertising, or used to
@@ -54,7 +55,7 @@ export default function PrivacyPage() {
       <h2>Your choices</h2>
       <ul>
         <li><strong>Remove data from a device:</strong> Settings, Account, Sign out and remove data.</li>
-        <li><strong>Remove data from Drive:</strong> delete the LifeShelf folder in your Google Drive.</li>
+        <li><strong>Remove data from Drive:</strong> in Google Drive on a computer, open Settings, Manage apps, and delete LifeShelf’s hidden app data. If you used an earlier version, also delete the LifeShelf folder.</li>
         <li>
           <strong>Revoke Google access:</strong> remove LifeShelf at{' '}
           <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">myaccount.google.com/permissions</a>.

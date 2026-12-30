@@ -11,10 +11,8 @@ import {
   CloudUpload,
   Download,
   ExternalLink,
-  FolderOpen,
-  FolderPlus,
+  FolderLock,
   HardDrive,
-  Link2,
   LogOut,
   Pencil,
   Plus,
@@ -22,18 +20,15 @@ import {
   RotateCcw,
   Trash2,
   Upload,
-  X,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db, updateSettings, type AppSettings } from '@/lib/db';
-import { googleSignIn, logout, signOutAndErase, useAuth } from '@/lib/google/auth';
-import { DriveAuthError, parseFolderId, validateFolder } from '@/lib/google/drive';
-import { adoptRoot, createRoot, ensureLayout, findExistingRoot } from '@/lib/google/vault';
+import { db, updateSettings, usesDrive, type AppSettings } from '@/lib/db';
+import { canReadEarlierFiles, googleSignIn, logout, signOutAndErase, useAuth } from '@/lib/google/auth';
+import { DriveAuthError } from '@/lib/google/drive';
 import { describeLoss, markDecided, prepareForErase, runAutoBackup, refreshBackupState, useBackupState } from '@/lib/backup/autobackup';
-import { pickDriveFolder, pickerAvailable } from '@/lib/google/picker';
 import { SECTION_LIST, soonDaysFor } from '@/lib/items';
-import { syncPendingUploads, verifyDriveFiles } from '@/lib/documents';
+import { isEarlier, syncPendingUploads, verifyDriveFiles } from '@/lib/documents';
 import { backupBlob, backupFileName, describeContents, downloadBlob, localContents, fetchDriveBackup, listDriveBackups, parseBackup, restoreBackup, saveBackupToDrive, type BackupFile, type DriveBackup } from '@/lib/backup/backup';
 import { GeminiError, KEY_URL, keyProblem, maskKey, saveGeminiKey, useGeminiKey, verifyKey } from '@/lib/gemini';
 import { askPermission, sendTestNotification, usePermission } from '@/lib/notify';
@@ -303,148 +298,93 @@ function GoogleG() {
 
 /* ---------------- Drive ---------------- */
 
-type Check = { label: string; ok: boolean | null };
-
 function DriveSection({ settings }: { settings: AppSettings }) {
-  const { user } = useAuth();
+  const { user, hasToken } = useAuth();
   const online = useOnline();
-  const [mode, setMode] = useState<'idle' | 'link'>('idle');
-  const [link, setLink] = useState('');
-  const [busy, setBusy] = useState<string | null>(null);
-  const [checks, setChecks] = useState<Check[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const connected = !!settings.googleDriveFolderId;
-  const changing = !connected || mode === 'link' || checks !== null;
+  const [busy, setBusy] = useState(false);
+  const connected = usesDrive(settings);
+  const waiting = useLiveQuery(async () => {
+    const [products, items] = await Promise.all([db.products.toArray(), db.items.toArray()]);
+    return [...products.flatMap((p) => p.documents), ...items.flatMap((i) => i.images)].filter((f) => isEarlier(f) && f.syncState !== 'pending' && f.syncState !== 'missing').length;
+  });
 
-  const connect = async (folderId: string) => {
-    setError(null);
-    setChecks([
-      { label: 'Folder found', ok: null },
-      { label: 'It is a folder, not a file', ok: null },
-      { label: 'Not in the trash', ok: null },
-      { label: 'You can add files to it', ok: null },
-    ]);
-    const result = await validateFolder(folderId);
-    if (!result.ok) {
-      const r = result.reason;
-      const failedAt = r.includes('not found') ? 0 : r.includes('not a folder') ? 1 : r.includes('trash') ? 2 : r.includes('view access') ? 3 : 0;
-      setChecks((c) => c!.map((x, i) => ({ ...x, ok: i < failedAt ? true : i === failedAt ? false : null })));
-      setError(r);
-      return false;
-    }
-    setChecks((c) => c!.map((x) => ({ ...x, ok: true })));
-    await adoptRoot(result.folder);
-    await ensureLayout(result.folder.id);
-    await updateSettings({ googleDriveFolderId: result.folder.id, googleDriveFolderName: result.folder.name });
-    toast(`Connected to "${result.folder.name}"`);
-    setMode('idle');
-    setTimeout(() => setChecks(null), 2500);
-    void syncPendingUploads().then(() => verifyDriveFiles()).then(() => runAutoBackup()).catch(() => undefined);
-    return true;
-  };
-
-  const run = async (key: string, fn: () => Promise<unknown>) => {
-    setBusy(key);
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
     await drive(fn);
-    setBusy(null);
+    setBusy(false);
   };
 
-  const createFolder = () =>
-    run('create', async () => {
-      // Reuse the LifeShelf folder from another device before making a new one.
-      const folder = (await findExistingRoot()) ?? (await createRoot());
-      await connect(folder.id);
+  const connect = () =>
+    run(async () => {
+      await updateSettings({ driveOn: true });
+      toast('Google Drive is on');
+      void syncPendingUploads().then(() => verifyDriveFiles()).then(() => runAutoBackup()).catch(() => undefined);
     });
-
-  const pick = () =>
-    run('pick', async () => {
-      const picked = await pickDriveFolder();
-      if (picked) await connect(picked.id);
-    });
-
-  const fromLink = () => run('link', () => connect(parseFolderId(link)));
 
   const disconnect = async () => {
     if (!(await confirm({
       title: 'Disconnect Google Drive?',
-      body: 'Your purchases and the files already in Drive stay as they are. New documents will wait on this device until you connect a folder again.',
+      body: 'Your purchases and the files already in Drive stay as they are. New documents will wait on this device until you connect again.',
       confirm: 'Disconnect',
     }))) return;
-    await updateSettings({ googleDriveFolderId: undefined, googleDriveFolderName: undefined });
+    await updateSettings({ driveOn: false });
     toast('Drive disconnected');
   };
 
   return (
-    <Section id="drive" title="Google Drive" description="Invoices and warranty cards are kept in your own Google Drive, not on our servers.">
-      <Panel>
-        {connected && (
+    <Section id="drive" title="Google Drive" description="Invoices, warranty cards and photos are kept in your own Google Drive, not on our servers.">
+      <Panel className="divide-y divide-line">
+        {connected ? (
           <SettingRow
             title={
               <span className="flex items-center gap-3">
-                <span className="flex size-10 items-center justify-center rounded-xl bg-covered-soft text-covered"><FolderOpen className="size-5" /></span>
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-covered-soft text-covered"><FolderLock className="size-5" /></span>
                 <span>
-                  <span className="block">{settings.googleDriveFolderName ?? 'LifeShelf'}</span>
-                  <span className="block text-sm font-normal text-muted">Each purchase gets a subfolder here</span>
+                  <span className="block">Hidden LifeShelf folder</span>
+                  <span className="block text-sm font-normal text-muted">Your files don’t show up when you browse Drive. Open them here, where you can also download them.</span>
                 </span>
               </span>
             }
-            control={
-              <>
-                <a href={`https://drive.google.com/drive/folders/${encodeURIComponent(settings.googleDriveFolderId ?? "")}`} target="_blank" rel="noopener noreferrer">
-                  <Button size="sm" variant="ghost" icon={<ExternalLink className="size-4" />}>Open</Button>
-                </a>
-                <Button size="sm" variant="ghost" onClick={() => setMode(mode === 'link' ? 'idle' : 'link')}>Change folder</Button>
-                <Button size="sm" variant="ghost" onClick={disconnect}>Disconnect</Button>
-              </>
-            }
+            control={<Button size="sm" variant="ghost" onClick={disconnect}>Disconnect</Button>}
           />
-        )}
-
-        {changing && (
-          <div className={cn('flex flex-col gap-5 p-5', connected && 'border-t border-line')}>
+        ) : (
+          <div className="flex flex-col gap-5 p-5">
             {!user ? (
-              <Step n={1} title="Sign in with Google" body="Allow LifeShelf to create and manage its own files in your Drive.">
-                <GoogleButton onClick={() => run('signin', googleSignIn)} loading={busy === 'signin'} />
+              <Step n={1} title="Sign in with Google" body="Allow LifeShelf to keep its own files in a hidden folder in your Drive.">
+                <GoogleButton onClick={() => run(googleSignIn)} loading={busy} />
               </Step>
             ) : (
               <>
-                {!connected && <Step n={1} title="Signed in" body={user.email ?? ''} done />}
-                <Step n={connected ? undefined : 2} title={connected ? 'Pick a different folder' : 'Choose where files go'} body="Start fresh with a dedicated folder, or use one you already have.">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <OptionCard icon={<FolderPlus className="size-5" />} title="Use a LifeShelf folder" body="Recommended. Finds the one from your other devices, or creates it." onClick={createFolder} loading={busy === 'create'} disabled={!online} />
-                    {pickerAvailable() && (
-                      <OptionCard icon={<FolderOpen className="size-5" />} title="Choose a folder" body="Pick any folder from your Drive." onClick={pick} loading={busy === 'pick'} disabled={!online} />
-                    )}
-                  </div>
-                  <button className="mt-3 inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink" onClick={() => setMode(mode === 'link' ? 'idle' : 'link')}>
-                    <Link2 className="size-3.5" /> Paste a folder link instead
-                  </button>
-                  {mode === 'link' && (
-                    <div className="mt-3 flex gap-2">
-                      <Input value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://drive.google.com/drive/folders/…" aria-label="Drive folder link" />
-                      <Button className="h-11" onClick={fromLink} loading={busy === 'link'} disabled={!link.trim()}>Check folder</Button>
-                    </div>
-                  )}
-                  {mode === 'link' && (
-                    <p className="mt-2 text-xs text-muted">LifeShelf can only open folders it created or that you choose with the picker. If a pasted link fails, use Choose a folder.</p>
-                  )}
+                <Step n={1} title="Signed in" body={user.email ?? ''} done />
+                <Step n={2} title="Keep your files in Drive" body="LifeShelf saves documents, photos and backups in a hidden folder that only it can open.">
+                  <Button onClick={connect} loading={busy} disabled={!online}>Use Google Drive</Button>
                 </Step>
               </>
             )}
-
-            {checks && (
-              <ul className="flex flex-col gap-1.5 rounded-xl bg-surface-2 p-4 text-sm" aria-live="polite">
-                {checks.map((c) => (
-                  <li key={c.label} className={cn('flex items-center gap-2', c.ok === null && 'text-muted')}>
-                    {c.ok === true ? <Check className="size-4 text-covered" /> : c.ok === false ? <X className="size-4 text-expired" /> : <span className="size-4 rounded-full border-2 border-line-strong" />}
-                    {c.label}
-                  </li>
-                ))}
-                {error && <li className="mt-2 text-expired">{error}</li>}
-              </ul>
-            )}
             {!online && <p className="text-sm text-muted">You are offline. Connect to the internet to set up Drive.</p>}
           </div>
+        )}
+        {connected && !!waiting && (
+          <SettingRow
+            title={`${waiting} earlier file${waiting === 1 ? '' : 's'} still to copy`}
+            body={
+              hasToken && !canReadEarlierFiles()
+                ? 'Still in the visible LifeShelf folder. To copy, sign in again and allow access to files LifeShelf made.'
+                : 'Copying from the visible LifeShelf folder to the hidden one. Keep that folder until this is done.'
+            }
+            control={hasToken && !canReadEarlierFiles() ? <Button size="sm" variant="secondary" onClick={() => run(googleSignIn)} loading={busy}>Sign in again</Button> : undefined}
+          />
+        )}
+        {connected && waiting === 0 && settings.googleDriveFolderId && (
+          <SettingRow
+            title="Your old LifeShelf folder"
+            body="This device’s files are now in the hidden folder. The visible folder is still in your Drive, with your older backups. Before you delete it, open LifeShelf on your other devices so their files are copied too."
+            control={
+              <a href={`https://drive.google.com/drive/folders/${encodeURIComponent(settings.googleDriveFolderId)}`} target="_blank" rel="noopener noreferrer">
+                <Button size="sm" variant="ghost" icon={<ExternalLink className="size-4" />}>Open</Button>
+              </a>
+            }
+          />
         )}
       </Panel>
     </Section>
@@ -465,22 +405,6 @@ function Step({ n, title, body, done, children }: { n?: number; title: string; b
         {children}
       </div>
     </div>
-  );
-}
-
-function OptionCard({ icon, title, body, onClick, loading, disabled }: { icon: ReactNode; title: string; body: string; onClick: () => void; loading?: boolean; disabled?: boolean }) {
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled || loading}
-      className="flex items-start gap-3 rounded-xl border border-line-strong bg-surface p-4 text-left transition-colors hover:border-ink/50 disabled:opacity-50"
-    >
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-ink-2">{loading ? <RefreshCw className="size-4 animate-spin" /> : icon}</span>
-      <span>
-        <span className="block text-sm font-medium">{title}</span>
-        <span className="block text-[13px] text-muted">{body}</span>
-      </span>
-    </button>
   );
 }
 
@@ -508,10 +432,9 @@ function StorageSection({ settings }: { settings: AppSettings }) {
     await drive(async () => {
       const up = await syncPendingUploads();
       if (up.blocked === 'auth') throw new DriveAuthError();
-      if (up.blocked === 'no-folder') throw new Error('Connect a Drive folder first.');
+      if (up.blocked === 'off') throw new Error('Connect Google Drive first.');
       const v = await verifyDriveFiles();
-      if (!v.rootOk) toast('Your LifeShelf folder is missing or in the trash. Pick a folder again under Google Drive.', 'error');
-      else toast(`Checked ${v.checked} file${v.checked === 1 ? '' : 's'}${up.uploaded ? `, uploaded ${up.uploaded}` : ''}${v.missing ? `. ${v.missing} missing in Drive` : ''}`);
+      toast(`Checked ${v.checked} file${v.checked === 1 ? '' : 's'}${up.uploaded ? `, uploaded ${up.uploaded}` : ''}${v.missing ? `. ${v.missing} missing in Drive` : ''}`);
     });
     setBusy(false);
   };
@@ -525,7 +448,7 @@ function StorageSection({ settings }: { settings: AppSettings }) {
   const mb = (n?: number) => (n === undefined ? '…' : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
   return (
-    <Section id="storage" title="Sync and storage" description="Purchase details live in this browser. Documents upload to Drive in the background and are checked for changes made in Drive.">
+    <Section id="storage" title="Sync and storage" description="Purchase details live in this browser. Documents upload to Drive in the background.">
       <Panel className="divide-y divide-line">
         <SettingRow
           title="Drive sync"
@@ -535,7 +458,7 @@ function StorageSection({ settings }: { settings: AppSettings }) {
               {missing ? <span className="text-expired">, {missing} missing</span> : ''}. Last checked {ago(settings.lastSyncAt).toLowerCase()}.
             </>
           }
-          control={<Button size="sm" variant="secondary" icon={<RefreshCw className={cn('size-4', busy && 'animate-spin')} />} onClick={syncNow} disabled={busy || !online || !settings.googleDriveFolderId}>Sync now</Button>}
+          control={<Button size="sm" variant="secondary" icon={<RefreshCw className={cn('size-4', busy && 'animate-spin')} />} onClick={syncNow} disabled={busy || !online || !usesDrive(settings)}>Sync now</Button>}
         />
         <SettingRow
           title="Space used on this device"
@@ -576,22 +499,22 @@ function BackupSection({ settings }: { settings: AppSettings }) {
   const [backups, setBackups] = useState<DriveBackup[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const rootId = settings.googleDriveFolderId;
+  const connected = usesDrive(settings);
   const auto = settings.autoBackup !== false;
 
   const loadBackups = async () => {
-    if (!rootId) return;
-    const list = await drive(() => listDriveBackups(rootId));
+    if (!connected) return;
+    const list = await drive(listDriveBackups);
     if (list) setBackups(list);
   };
 
   useEffect(() => {
-    if (rootId && hasToken && online) void listDriveBackups(rootId).then(setBackups).catch(() => undefined);
-  }, [rootId, hasToken, online, backup.lastAt]);
+    if (connected && hasToken && online) void listDriveBackups().then(setBackups).catch(() => undefined);
+  }, [connected, hasToken, online, backup.lastAt]);
 
   const backupNow = async () => {
     setBusy('drive');
-    const f = await drive(() => saveBackupToDrive(rootId!));
+    const f = await drive(() => saveBackupToDrive());
     if (f) {
       toast('Backed up to Drive');
       await refreshBackupState();
@@ -603,7 +526,7 @@ function BackupSection({ settings }: { settings: AppSettings }) {
   const restore = async (data: BackupFile, source: string) => {
     const when = data.exportedAt ? ` from ${new Date(data.exportedAt).toLocaleString()}` : '';
     const local = await localContents();
-    const safetyCopy = !!rootId && hasToken && online && local.total > 0;
+    const safetyCopy = connected && hasToken && online && local.total > 0;
     if (!(await confirm({
       title: 'Restore this backup?',
       body: (
@@ -620,7 +543,7 @@ function BackupSection({ settings }: { settings: AppSettings }) {
       confirm: 'Restore',
       danger: !safetyCopy && local.total > 0,
     }))) return;
-    if (safetyCopy && !(await drive(() => saveBackupToDrive(rootId!)))) return;
+    if (safetyCopy && !(await drive(() => saveBackupToDrive()))) return;
     await restoreBackup(data);
     markDecided();
     await refreshBackupState();
@@ -647,7 +570,7 @@ function BackupSection({ settings }: { settings: AppSettings }) {
 
   let autoStatus = 'Off. Back up by hand below.';
   if (auto) {
-    if (!rootId) autoStatus = 'Waiting for Google Drive. Connect it above to start.';
+    if (!connected) autoStatus = 'Waiting for Google Drive. Connect it above to start.';
     else if (!hasToken) autoStatus = backup.unsaved ? 'Paused: recent changes are not backed up yet. Reconnect Google Drive.' : 'Paused until you reconnect Google Drive.';
     else if (backup.running) autoStatus = 'Backing up now…';
     else if (backup.lastAt) autoStatus = `On. Last automatic backup ${ago(new Date(backup.lastAt).toISOString()).toLowerCase()}${backup.unsaved ? '; new changes are saved within a minute' : ''}.`;
@@ -659,13 +582,13 @@ function BackupSection({ settings }: { settings: AppSettings }) {
       <Panel className="divide-y divide-line">
         <SettingRow
           title="Automatic backups"
-          body={<span className={cn(auto && rootId && !hasToken && backup.unsaved && 'text-expiring')}>{autoStatus}</span>}
+          body={<span className={cn(auto && connected && !hasToken && backup.unsaved && 'text-expiring')}>{autoStatus}</span>}
           control={<Toggle label="Automatic backups" checked={auto} onChange={(v) => updateSettings({ autoBackup: v })} />}
         />
         <SettingRow
           title="Back up now"
-          body={rootId ? `Manual backups are kept until you delete them. Last backup ${ago(settings.lastBackupAt).toLowerCase()}.` : 'Connect Google Drive above to keep backups there.'}
-          control={<Button size="sm" icon={<CloudUpload className="size-4" />} onClick={backupNow} loading={busy === 'drive'} disabled={!rootId || !online}>Back up now</Button>}
+          body={connected ? `Manual backups are kept until you delete them. Last backup ${ago(settings.lastBackupAt).toLowerCase()}.` : 'Connect Google Drive above to keep backups there.'}
+          control={<Button size="sm" icon={<CloudUpload className="size-4" />} onClick={backupNow} loading={busy === 'drive'} disabled={!connected || !online}>Back up now</Button>}
         />
         <SettingRow
           title="Backup file"
@@ -678,7 +601,7 @@ function BackupSection({ settings }: { settings: AppSettings }) {
             </>
           }
         />
-        {rootId && (
+        {connected && (
           <details className="group/r px-5 py-4">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 [&::-webkit-details-marker]:hidden">
               <div>

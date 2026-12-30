@@ -6,10 +6,9 @@ import { useState } from 'react';
 import { googleSignIn, hasDriveAccess, useAuth } from '@/lib/google/auth';
 import { markDecided, refreshBackupState, runAutoBackup, useBackupState } from '@/lib/backup/autobackup';
 import { describeContents, fetchDriveBackup, listDriveBackups, localContents, restoreBackup, saveBackupToDrive } from '@/lib/backup/backup';
-import { updateSettings } from '@/lib/db';
+import { updateSettings, usesDrive } from '@/lib/db';
 import { syncPendingUploads } from '@/lib/documents';
 import { useSettings } from '@/lib/hooks';
-import { ensureLayout, findExistingRoot } from '@/lib/google/vault';
 import { confirm, toast } from '@/components/ui/overlay';
 import { Button } from '@/components/ui/primitives';
 
@@ -20,21 +19,14 @@ import { Button } from '@/components/ui/primitives';
 export function RestoreOffer({ hasPurchases }: { hasPurchases: boolean }) {
   const { decided, driveHasBackups } = useBackupState();
   const [busy, setBusy] = useState(false);
-  const { googleDriveFolderId } = useSettings();
   if (decided || (hasPurchases && !driveHasBackups)) return null;
 
   const restore = async () => {
     setBusy(true);
     try {
       if (!hasDriveAccess()) await googleSignIn();
-      const root = googleDriveFolderId ? { id: googleDriveFolderId, name: undefined } : await findExistingRoot();
-      if (!root) {
-        toast('No LifeShelf backups were found in this Google account.', 'error');
-        return;
-      }
-      await ensureLayout(root.id);
-      if (!googleDriveFolderId) await updateSettings({ googleDriveFolderId: root.id, googleDriveFolderName: root.name ?? 'LifeShelf' });
-      const backups = await listDriveBackups(root.id);
+      await updateSettings({ driveOn: true });
+      const backups = await listDriveBackups();
       const latest = backups.find((b) => b.kind === 'auto' && b.purchases > 0) ?? backups.find((b) => b.purchases !== 0);
       if (!latest) {
         toast('Google Drive is connected, but it has no backups yet.');
@@ -49,7 +41,7 @@ export function RestoreOffer({ hasPurchases }: { hasPurchases: boolean }) {
         body: `Found a backup from ${when} with ${describeContents(data.products.length, data.items)}.${local.total ? ` It replaces what is on this device (${local.text}), which is saved to Drive first as a manual backup.` : ''}`,
         confirm: 'Restore',
       }))) return;
-      if (local.total) await saveBackupToDrive(root.id, 'manual');
+      if (local.total) await saveBackupToDrive();
       await restoreBackup(data);
       markDecided();
       await refreshBackupState();
@@ -86,12 +78,12 @@ export function RestoreOffer({ hasPurchases }: { hasPurchases: boolean }) {
 
 /** Shown when purchases exist but aren't safely backed up. */
 export function BackupWarning() {
-  const { googleDriveFolderId, autoBackup } = useSettings();
+  const settings = useSettings();
   const { unsaved, connected } = useBackupState();
   const { user } = useAuth();
   const [busy, setBusy] = useState(false);
 
-  if (!googleDriveFolderId) {
+  if (!usesDrive(settings)) {
     return (
       <Banner
         icon={<ShieldCheck className="size-5" />}
@@ -101,7 +93,7 @@ export function BackupWarning() {
       />
     );
   }
-  if (autoBackup !== false && unsaved && !connected) {
+  if (settings.autoBackup !== false && unsaved && !connected) {
     const reconnect = async () => {
       setBusy(true);
       try {

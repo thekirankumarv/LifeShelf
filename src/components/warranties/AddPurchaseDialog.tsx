@@ -7,7 +7,7 @@ import { db, getSettings, uid, type Product } from '@/lib/db';
 import { closeAddPurchase, useAddPurchase } from '@/lib/hooks';
 import { scanBill, type ScanResult } from '@/lib/scan';
 import { useGeminiKey } from '@/lib/gemini';
-import { attachDocuments, tryCreateProductFolder } from '@/lib/documents';
+import { attachDocuments } from '@/lib/documents';
 import { findDuplicate } from '@/lib/warranty';
 import { BILL_ACCEPT, IMAGE_ACCEPT, fileProblem, withMime } from '@/lib/files';
 import { Dialog, closeDialogThen, confirm, toast, usePreview } from '@/components/ui/overlay';
@@ -126,7 +126,6 @@ export default function AddPurchaseDialog() {
       // Ask the browser not to evict local data under storage pressure.
       void navigator.storage?.persist?.().catch(() => undefined);
       if (bill) await attachDocuments(id, [bill], 'bill');
-      else void tryCreateProductFolder(id);
       toast('Purchase saved');
       closeDialogThen(() => (closeAddPurchase(), router.push(`/purchases/view?id=${id}`)));
     } catch (e) {

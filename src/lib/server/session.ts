@@ -61,5 +61,4 @@ export const authConfig = () => {
   return clientId && secret ? { clientId, secret } : null;
 };
 
-export const SCOPES = 'openid email profile https://www.googleapis.com/auth/drive.file';
 export const redirectUri = (req: Request) => `${new URL(req.url).origin}/api/auth/callback`;

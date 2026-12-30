@@ -24,9 +24,8 @@ const evil = await parseBackup(new Blob([JSON.stringify({
   settings: { ownerUid: 'attacker', ownerEmail: 'a@b.c', theme: 'neon', currency: 'usd', googleDriveFolderId: 'javascript:1' },
 })]));
 assert.equal(evil.products.length, 1, 'records without a purchase date are dropped');
-assert.equal(evil.products[0].driveFolderId, undefined);
-assert.equal(evil.products[0].documents[0].webViewLink, undefined, 'javascript: link removed');
-assert.equal(evil.products[0].documents[1].webViewLink, 'https://drive.google.com/file/d/abc/view');
+assert.ok(!('driveFolderId' in evil.products[0]));
+assert.ok(evil.products[0].documents.every((d) => !('webViewLink' in d)), 'links are dropped');
 assert.ok(!('ownerUid' in evil.settings!) && !('ownerEmail' in evil.settings!), 'ownership never restored');
 assert.equal(evil.settings!.theme, 'system');
 assert.equal(evil.settings!.googleDriveFolderId, undefined);

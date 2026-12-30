@@ -1,7 +1,7 @@
 'use client';
 
 import { format, parseISO } from 'date-fns';
-import { AlertCircle, Camera, CloudOff, Images, Download, ExternalLink, Eye, FileText, Image as ImageIcon, Loader2, MoreHorizontal, Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
+import { AlertCircle, Camera, CloudOff, Images, Download, Eye, FileText, Image as ImageIcon, Loader2, MoreHorizontal, Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { DocumentKind, ProductDocument } from '@/lib/db';
 import type { ProductView } from '@/lib/hooks';
@@ -9,7 +9,6 @@ import { DOC_KIND_LABEL, attachDocuments, deleteDocument, getDocumentBlob, renam
 import { DriveAuthError } from '@/lib/google/drive';
 import { downloadBlob } from '@/lib/backup/backup';
 import { googleSignIn } from '@/lib/google/auth';
-import { safeDriveLink } from '@/lib/backup/sanitize';
 import { DOC_ACCEPT, IMAGE_ACCEPT, fileProblem, isImage, withMime } from '@/lib/files';
 import { Dialog, MenuBackdrop, confirm, toast, usePreview } from '@/components/ui/overlay';
 import { Button, IconButton, Input, Panel, Select, cn } from '@/components/ui/primitives';
@@ -138,7 +137,7 @@ export default function DocumentsPanel({ product }: { product: ProductView }) {
         <Button variant="ghost" size="sm" className="mt-2" icon={<RefreshCw className="size-3.5" />} onClick={() => withDrive(async () => {
           const r = await syncPendingUploads();
           if (r.blocked === 'auth') throw new DriveAuthError();
-          if (r.blocked === 'no-folder') toast('Set up a Drive folder in Settings first.', 'error');
+          if (r.blocked === 'off') toast('Connect Google Drive in Settings first.', 'error');
         })}>
           Upload now
         </Button>
@@ -177,7 +176,7 @@ function DocRow({ doc, product, onOpen }: { doc: ProductDocument; product: Produ
     const synced = !!doc.driveFileId && doc.syncState !== 'missing';
     if (!(await confirm({
       title: `Delete ${doc.name}?`,
-      body: synced ? 'The file is moved to your Google Drive trash, where you can restore it for 30 days.' : 'This file has not been uploaded yet, so it will be gone for good.',
+      body: synced && !doc.hidden ? 'The file is moved to your Google Drive trash, where you can restore it for 30 days.' : 'It will be gone for good. Download it first if you might need it.',
       confirm: 'Delete',
       danger: true,
     }))) return;
@@ -261,7 +260,6 @@ function DocRow({ doc, product, onOpen }: { doc: ProductDocument; product: Produ
           <div className="absolute top-full right-2 z-[51] mt-1 w-48 overflow-hidden rounded-xl border border-line bg-surface p-1 shadow-float" onClick={() => setMenu(false)}>
             <MenuItem icon={<Eye className="size-4" />} label="Preview" onClick={onOpen} disabled={state === 'missing'} />
             <MenuItem icon={<Download className="size-4" />} label="Download" onClick={download} disabled={state === 'missing'} />
-            {safeDriveLink(doc.webViewLink) && <MenuItem icon={<ExternalLink className="size-4" />} label="Open in Drive" onClick={() => window.open(safeDriveLink(doc.webViewLink), '_blank', 'noopener,noreferrer')} />}
             <MenuItem icon={<Pencil className="size-4" />} label="Rename" onClick={() => setRenaming(true)} />
             <MenuItem icon={<RefreshCw className="size-4" />} label={state === 'missing' ? 'Upload again' : 'Replace file'} onClick={() => replaceInput.current?.click()} />
             <MenuItem icon={<Trash2 className="size-4" />} label="Delete" onClick={remove} danger />
@@ -296,11 +294,6 @@ function PreviewDialog({ state, onClose }: { state: { doc: ProductDocument; blob
       footer={
         state?.blob && (
           <>
-            {safeDriveLink(state.doc.webViewLink) && (
-              <Button variant="ghost" icon={<ExternalLink className="size-4" />} onClick={() => window.open(safeDriveLink(state.doc.webViewLink), '_blank', 'noopener,noreferrer')}>
-                Open in Drive
-              </Button>
-            )}
             <Button variant="secondary" icon={<Download className="size-4" />} onClick={() => downloadBlob(state.blob!, state.doc.name)}>
               Download
             </Button>
@@ -326,7 +319,7 @@ function PreviewDialog({ state, onClose }: { state: { doc: ProductDocument; blob
         <div className="flex flex-col items-center gap-2 py-14 text-center">
           <FileText className="size-8 text-muted" />
           <p className="max-w-sm text-sm text-muted">
-            This browser can&apos;t show {state?.doc.name.split('.').pop()?.toUpperCase() ?? 'this'} files. Download it, or open it in Drive, which previews most formats.
+            This browser can&apos;t show {state?.doc.name.split('.').pop()?.toUpperCase() ?? 'this'} files. Download it to open it in another app.
           </p>
         </div>
       )}

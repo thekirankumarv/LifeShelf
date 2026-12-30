@@ -629,7 +629,7 @@ function DeleteChecklist({ items, onClose, onDone }: { items: ItemView[] | null;
       </ul>
       <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl bg-expired-soft px-3 py-3 text-sm text-ink">
         <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 size-4 accent-[var(--expired)]" />
-        <span>I understand these are removed from LifeShelf, and their photos go to the Google Drive bin.</span>
+        <span>I understand these are removed from LifeShelf, and their photos are deleted from Google Drive for good.</span>
       </label>
     </Dialog>
   );

@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "check": "tsx tests/warranty.check.ts && tsx tests/backup.check.mts && tsx tests/backup-rules.check.ts && tsx tests/item-rules.check.ts && tsx tests/session.check.mts"
+    "check": "tsx tests/warranty.check.ts && tsx tests/backup.check.mts && tsx tests/backup-rules.check.ts && tsx tests/item-rules.check.ts && tsx tests/session.check.mts && tsx tests/drive.check.mts"
   },
   "dependencies": {
     "clsx": "^2.1.1",
@@ -29,6 +29,7 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
+    "fake-indexeddb": "^6.2.9",
     "tailwindcss": "^4",
     "tsx": "^4.23.15",
     "typescript": "^5"

@@ -27,17 +27,6 @@ const optDay = (v: unknown) => day(v) || undefined;
 const optIso = (v: unknown) => (ISO.test(str(v)) ? str(v) : undefined);
 const driveId = (v: unknown) => (DRIVE_ID.test(str(v)) ? str(v) : '');
 
-/** Only Google Drive pages may be opened from stored links. */
-export function safeDriveLink(v: unknown): string | undefined {
-  const s = str(v);
-  try {
-    const u = new URL(s);
-    return u.protocol === 'https:' && (u.hostname === 'drive.google.com' || u.hostname === 'docs.google.com') ? s : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 const KINDS: readonly DocumentKind[] = ['invoice', 'bill', 'warranty_card', 'other'];
 const SYNC: readonly SyncState[] = ['synced', 'pending', 'missing', 'error'];
 const STATUS: readonly StoredStatus[] = ['active', 'expiring', 'expired', 'claimed', 'extended'];
@@ -58,7 +47,7 @@ function sanitizeDocument(v: unknown): ProductDocument | null {
     size: d.size === undefined ? undefined : num(d.size),
     addedAt: optIso(d.addedAt),
     syncState: fileId ? oneOf(d.syncState, SYNC, 'synced') : 'pending',
-    webViewLink: safeDriveLink(d.webViewLink),
+    hidden: d.hidden === true || undefined,
   };
 }
 
@@ -108,7 +97,6 @@ export function sanitizeProduct(v: unknown): Product | null {
     category: str(p.category, 100),
     sellerName: optStr(p.sellerName, 200),
     invoiceNumber: optStr(p.invoiceNumber, 200),
-    driveFolderId: driveId(p.driveFolderId) || undefined,
     documents: arr(p.documents).map(sanitizeDocument).filter((d): d is ProductDocument => !!d),
     customerCareNumber: optStr(p.customerCareNumber, 100),
     serviceCenterDetails: optStr(p.serviceCenterDetails, 5000),
@@ -137,7 +125,7 @@ function sanitizeItemImage(v: unknown): ItemImage | null {
     syncState: fileId ? oneOf(i.syncState, SYNC, 'synced') : 'pending',
     // Only small JPEG thumbnails made by the app itself.
     thumb: /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(thumb) ? thumb : undefined,
-    webViewLink: safeDriveLink(i.webViewLink),
+    hidden: i.hidden === true || undefined,
   };
 }
 
@@ -200,9 +188,6 @@ export function sanitizeSettings(v: unknown): Partial<AppSettings> {
   if (typeof s.expiryAlerts === 'boolean') out.expiryAlerts = s.expiryAlerts;
   out.theme = oneOf(s.theme, ['system', 'light', 'dark'] as const, 'system');
   const folder = driveId(s.googleDriveFolderId);
-  if (folder) {
-    out.googleDriveFolderId = folder;
-    out.googleDriveFolderName = optStr(s.googleDriveFolderName, 200);
-  }
+  if (folder) out.googleDriveFolderId = folder;
   return out;
 }

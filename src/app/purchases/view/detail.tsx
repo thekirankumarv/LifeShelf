@@ -3,12 +3,12 @@
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { addMonths, format } from 'date-fns';
-import { ArrowLeft, CalendarPlus, ClipboardCheck, ExternalLink, MoreHorizontal, Pencil, Phone, Trash2 } from 'lucide-react';
+import { ArrowLeft, CalendarPlus, ClipboardCheck, MoreHorizontal, Pencil, Phone, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { flushRemovals, queueRemoval } from '@/lib/items';
 import { db, uid, type Claim } from '@/lib/db';
 import { formatMoney, useNow, useProduct, type ProductView } from '@/lib/hooks';
 import { calcExpiry, describeLeft, formatDuration, parseDay, toDay } from '@/lib/warranty';
-import { syncProductFolderName } from '@/lib/documents';
 import Lifeline from '@/components/warranties/Lifeline';
 import DocumentsPanel from '@/components/warranties/DocumentsPanel';
 import RemindersPanel from '@/components/warranties/RemindersPanel';
@@ -39,11 +39,11 @@ export default function PurchaseDetail() {
   const tone = STATUS_TONE[product.derived];
 
   const remove = async () => {
-    const synced = product.documents.some((d) => d.driveFileId);
+    const files = product.documents.length;
     if (!(await confirm({
       title: `Delete ${product.name}?`,
-      body: synced
-        ? 'The purchase is removed from this device. Its Drive folder and documents stay in your Drive unless you delete them there.'
+      body: files
+        ? `The purchase and its ${files === 1 ? 'document' : `${files} documents`} are deleted for good, from this device and from LifeShelf’s hidden folder in Drive. Download anything you want to keep first.`
         : 'The purchase and its details are removed from this device.',
       confirm: 'Delete purchase',
       danger: true,
@@ -52,6 +52,9 @@ export default function PurchaseDetail() {
       await db.pendingUploads.where('productId').equals(product.id!).delete();
       await db.products.delete(product.id!);
     });
+    // Files from earlier versions stay in their visible folder, as they always have.
+    queueRemoval(product.documents.filter((d) => d.hidden));
+    void flushRemovals();
     toast('Purchase deleted');
     router.push('/purchases');
   };
@@ -167,17 +170,6 @@ export default function PurchaseDetail() {
               <p className="text-sm leading-relaxed whitespace-pre-wrap text-ink-2">{product.notes}</p>
             </Panel>
           )}
-
-          {product.driveFolderId && (
-            <a
-              href={`https://drive.google.com/drive/folders/${encodeURIComponent(product.driveFolderId)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 self-start text-sm font-medium text-muted hover:text-ink"
-            >
-              Open this purchase&apos;s Drive folder <ExternalLink className="size-3.5" />
-            </a>
-          )}
         </div>
       </div>
 
@@ -241,7 +233,6 @@ function EditDialog({ product, open, onClose }: { product: ProductView; open: bo
       status: product.status === 'claimed' ? 'claimed' : keepExtension ? 'extended' : 'active',
       updatedAt: new Date().toISOString(),
     });
-    if (fields.name !== product.name) void syncProductFolderName(product.id!);
     toast('Changes saved');
     onClose();
   };

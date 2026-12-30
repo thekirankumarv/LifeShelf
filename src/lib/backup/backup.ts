@@ -2,9 +2,9 @@
 
 import { format } from 'date-fns';
 import { db, updateSettings, type AppSettings, type Category, type Item, type Product } from '@/lib/db';
-import { FOLDER_MIME, downloadDriveFile, listDriveFiles, uploadFileToDrive, type DriveFile } from '@/lib/google/drive';
+import { createHidden, downloadDriveFile, listHidden, type DriveFile } from '@/lib/google/drive';
 import { sanitizeCategory, sanitizeItem, sanitizeProduct, sanitizeSettings } from '@/lib/backup/sanitize';
-import { backupMeta, ensureLayout } from '@/lib/google/vault';
+import { BACKUP_NAME, backupName, listEarlierBackups } from '@/lib/google/vault';
 import type { BackupMeta } from '@/lib/backup/backup-rules';
 
 export interface BackupFile {
@@ -21,7 +21,7 @@ export interface BackupFile {
 }
 
 /** Device-specific fields that never travel in a backup. */
-const LOCAL_ONLY: (keyof AppSettings)[] = ['ownerUid', 'ownerEmail', 'lastBackupAt', 'lastSyncAt'];
+const LOCAL_ONLY: (keyof AppSettings)[] = ['driveOn', 'ownerUid', 'ownerEmail', 'lastBackupAt', 'lastSyncAt'];
 
 export async function buildBackup(): Promise<BackupFile> {
   return db.transaction('r', [db.products, db.categories, db.settings, db.items], async () => {
@@ -108,10 +108,7 @@ export async function restoreBackup(data: BackupFile) {
     }
     const current = await db.settings.get(1);
     const restored = sanitizeSettings(data.settings);
-    if (current?.googleDriveFolderId) {
-      delete restored.googleDriveFolderId;
-      delete restored.googleDriveFolderName;
-    }
+    if (current?.googleDriveFolderId) delete restored.googleDriveFolderId;
     await db.settings.put({ ...current!, ...restored, id: 1 });
   });
 }
@@ -142,33 +139,27 @@ export function downloadBlob(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const deviceName = () => {
-  const ua = navigator.userAgent;
-  const os = /iPhone|iPad/.test(ua) ? 'iPhone/iPad' : /Android/.test(ua) ? 'Android' : /Mac/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : 'a computer';
-  const browser = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'a browser';
-  return `${browser} on ${os}`;
-};
-
-export async function saveBackupToDrive(rootId: string, kind: 'auto' | 'manual' = 'manual', data?: BackupFile): Promise<DriveFile> {
+export async function saveBackupToDrive(kind: 'auto' | 'manual' = 'manual', data?: BackupFile): Promise<DriveFile> {
   const backup = data ?? (await buildBackup());
-  const { backupsId } = await ensureLayout(rootId);
-  const records = backup.products.length + backup.items.length;
-  const file = await uploadFileToDrive(await backupBlob(backup), backupFileName(kind), backupsId, backupMeta(kind, records, deviceName()));
+  const file = await createHidden(await backupBlob(backup), backupName(kind, backup.products.length + backup.items.length));
   await updateSettings({ lastBackupAt: new Date().toISOString() });
   return file;
 }
 
-export type DriveBackup = DriveFile & BackupMeta;
+/** `earlier`: still in the visible folder, where it is only read. */
+export type DriveBackup = DriveFile & BackupMeta & { earlier: boolean };
 
-export async function listDriveBackups(rootId: string): Promise<DriveBackup[]> {
-  const { backupsId } = await ensureLayout(rootId);
-  const files = await listDriveFiles(`'${backupsId}' in parents and trashed = false and mimeType != '${FOLDER_MIME}'`);
-  return files.map((f) => ({
-    ...f,
-    createdTime: f.createdTime ?? f.modifiedTime ?? '',
-    kind: f.appProperties?.kind === 'auto' ? 'auto' : 'manual',
-    purchases: Number(f.appProperties?.purchases ?? NaN),
-  }));
+/** Every backup, newest first, including those made before backups moved to the hidden folder. */
+export async function listDriveBackups(): Promise<DriveBackup[]> {
+  const [hidden, earlier] = await Promise.all([listHidden(), listEarlierBackups()]);
+  const all = [
+    ...hidden.flatMap((f) => {
+      const [, kind, records] = BACKUP_NAME.exec(f.name) ?? [];
+      return kind ? [{ ...f, kind: kind as BackupMeta['kind'], purchases: Number(records), earlier: false }] : [];
+    }),
+    ...earlier.map((f) => ({ ...f, kind: f.appProperties?.kind === 'auto' ? ('auto' as const) : ('manual' as const), purchases: Number(f.appProperties?.purchases ?? NaN), earlier: true })),
+  ];
+  return all.map((f) => ({ ...f, createdTime: f.createdTime ?? f.modifiedTime ?? '' })).sort((a, b) => b.createdTime.localeCompare(a.createdTime));
 }
 
 export const fetchDriveBackup = async (fileId: string) => parseBackup(await downloadDriveFile(fileId));

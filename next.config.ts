@@ -2,16 +2,16 @@ import type { NextConfig } from "next";
 
 const isDev = process.env.NODE_ENV !== "production";
 
-// Only Google sign-in, Drive and Picker are reachable from the page. Pages are static, so inline scripts are
+// Only Google sign-in, Drive and Gemini are reachable from the page. Pages are static, so inline scripts are
 // allowed by 'unsafe-inline' rather than per-request nonces; every other source is locked down.
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://accounts.google.com https://apis.google.com`,
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://accounts.google.com`,
   "style-src 'self' 'unsafe-inline' https://accounts.google.com",
   "img-src 'self' blob: data: https://*.googleusercontent.com https://*.gstatic.com https://*.google.com",
   "font-src 'self' data:",
-  "connect-src 'self' https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://apis.google.com https://content.googleapis.com https://generativelanguage.googleapis.com",
-  "frame-src 'self' blob: https://accounts.google.com https://docs.google.com https://drive.google.com",
+  "connect-src 'self' https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://generativelanguage.googleapis.com",
+  "frame-src 'self' blob: https://accounts.google.com",
   "worker-src 'self' blob:",
   "manifest-src 'self'",
   "media-src 'self' blob:",

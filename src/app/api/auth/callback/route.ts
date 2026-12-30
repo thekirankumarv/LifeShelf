@@ -1,3 +1,4 @@
+import { coversHidden } from '@/lib/google/scopes';
 import { authConfig, cookie, readCookie, redirectUri, safeReturn, seal, SESSION_COOKIE, STATE_COOKIE } from '@/lib/server/session';
 
 export const dynamic = 'force-dynamic';
@@ -30,7 +31,7 @@ export async function GET(req: Request) {
   });
   const t = (await res.json().catch(() => ({}))) as { refresh_token?: string; id_token?: string; scope?: string };
   if (!res.ok || !t.refresh_token || !t.id_token) return done('failed');
-  if (!t.scope?.includes('drive.file')) return done('scope');
+  if (!coversHidden(t.scope)) return done('scope');
   // The id token comes straight from Google over TLS, so its claims can be read without checking the signature.
   const { sub } = JSON.parse(Buffer.from(t.id_token.split('.')[1], 'base64url').toString()) as { sub: string };
   return done('ok', await seal({ refreshToken: t.refresh_token, sub }, config.secret));

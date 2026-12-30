@@ -1,4 +1,5 @@
-import { authConfig, cookie, redirectUri, safeReturn, SCOPES, STATE_COOKIE } from '@/lib/server/session';
+import { SCOPES } from '@/lib/google/scopes';
+import { authConfig, cookie, redirectUri, safeReturn, STATE_COOKIE } from '@/lib/server/session';
 
 export const dynamic = 'force-dynamic';
 

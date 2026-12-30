@@ -2,10 +2,10 @@
 
 import { useSyncExternalStore } from 'react';
 import { db, seedDefaults } from '@/lib/db';
+import { coversEarlier, coversHidden, SCOPES } from '@/lib/google/scopes';
 
 const CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? '';
-const SCOPES = 'openid email profile https://www.googleapis.com/auth/drive.file';
-const TOKEN_KEY = 'mw.driveToken';
+const TOKEN_KEY = 'mw.token';
 const PROFILE_KEY = 'mw.profile';
 // Set while this browser holds a server session (refresh token cookie), so Drive counts as connected offline too.
 const LINKED_KEY = 'mw.linked';
@@ -19,7 +19,9 @@ interface Profile {
   picture?: string;
 }
 
-type Pending = { profile: Profile; token: string; expiresIn: number };
+/** `earlier`: Google also allowed reading the visible folder used by earlier versions. */
+type Token = { token: string; expiresIn: number; earlier: boolean };
+type Pending = Token & { profile: Profile };
 
 type AuthState = {
   ready: boolean;
@@ -115,16 +117,15 @@ function loadGis(): Promise<Gis> {
   return gisLoading;
 }
 
-function requestToken(gis: Gis, hint?: string): Promise<{ token: string; expiresIn: number }> {
+function requestToken(gis: Gis, hint?: string): Promise<Token> {
   return new Promise((resolve, reject) => {
     const client = gis.accounts.oauth2.initTokenClient({
       client_id: CLIENT_ID,
       scope: SCOPES,
       callback: (r) => {
         if (r.error || !r.access_token) return reject(new Error(r.error_description || 'Google sign-in was cancelled.'));
-        if (!r.scope?.includes('drive.file'))
-          return reject(new Error('LifeShelf needs permission to save its own files in your Drive. Sign in again and allow it.'));
-        resolve({ token: r.access_token, expiresIn: Number(r.expires_in) || 3600 });
+        if (!coversHidden(r.scope)) return reject(new Error(SIGN_IN_ERRORS.scope));
+        resolve({ token: r.access_token, expiresIn: Number(r.expires_in) || 3600, earlier: coversEarlier(r.scope) });
       },
       error_callback: (e) =>
         reject(new Error(e.type === 'popup_closed' ? 'Google sign-in was closed before finishing.' : e.message || 'Google sign-in failed.')),
@@ -142,11 +143,11 @@ async function fetchProfile(token: string): Promise<Profile> {
   return { uid: p.sub, email: p.email, name: p.name, picture: p.picture };
 }
 
-const storeToken = (token: string, expiresIn: number) =>
-  localStorage.setItem(TOKEN_KEY, JSON.stringify({ token, exp: Date.now() + expiresIn * 1000 - EXPIRY_MARGIN_MS }));
+const storeToken = ({ token, expiresIn, earlier }: Token) =>
+  localStorage.setItem(TOKEN_KEY, JSON.stringify({ token, earlier, exp: Date.now() + expiresIn * 1000 - EXPIRY_MARGIN_MS }));
 
-function commit({ profile, token, expiresIn }: Pending) {
-  storeToken(token, expiresIn);
+function commit({ profile, ...token }: Pending) {
+  storeToken(token);
   localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
   if (server === 'on') localStorage.setItem(LINKED_KEY, '1');
   emit({ user: profile, hasToken: true, mismatch: null });
@@ -154,7 +155,8 @@ function commit({ profile, token, expiresIn }: Pending) {
 
 /* ---------- Server session: refresh tokens kept in an httpOnly cookie ---------- */
 
-type ServerToken = { accessToken: string; expiresIn: number; sub: string };
+type ServerToken = { accessToken: string; expiresIn: number; sub: string; earlier: boolean };
+const tokenOf = (t: ServerToken): Token => ({ token: t.accessToken, expiresIn: t.expiresIn, earlier: t.earlier });
 
 /** null: signed out on the server, or it isn't configured. Throws when the server can't be reached. */
 async function fetchServerToken(): Promise<ServerToken | null> {
@@ -198,7 +200,7 @@ export function ensureAccessToken(): Promise<string | null> {
         else unlink();
         return null;
       }
-      storeToken(t.accessToken, t.expiresIn);
+      storeToken(tokenOf(t));
       localStorage.setItem(LINKED_KEY, '1');
       if (!state.hasToken) emit({ hasToken: true });
       return t.accessToken;
@@ -211,7 +213,7 @@ export function ensureAccessToken(): Promise<string | null> {
 
 const SIGN_IN_ERRORS: Record<string, string> = {
   cancelled: 'Google sign-in was cancelled.',
-  scope: 'LifeShelf needs permission to save its own files in your Drive. Sign in again and allow it.',
+  scope: 'LifeShelf needs permission to keep its files in a hidden folder in your Drive. Sign in again and allow it.',
   unavailable: 'Google sign-in is not configured on the server.',
   failed: 'Google sign-in failed. Try again.',
 };
@@ -223,7 +225,7 @@ async function finishServerSignIn(result: string) {
   try {
     const t = await fetchServerToken();
     if (!t) throw new Error(SIGN_IN_ERRORS.failed);
-    await adopt({ profile: await fetchProfile(t.accessToken), token: t.accessToken, expiresIn: t.expiresIn });
+    await adopt({ profile: await fetchProfile(t.accessToken), ...tokenOf(t) });
     toast('Google Drive connected');
   } catch (e) {
     toast((e as Error).message, 'error');
@@ -256,9 +258,9 @@ export async function googleSignIn(): Promise<Profile> {
     return new Promise(() => undefined);
   }
   const gis = await loadGis();
-  const { token, expiresIn } = await requestToken(gis, state.user?.email);
-  const profile = await fetchProfile(token);
-  await adopt({ profile, token, expiresIn });
+  const token = await requestToken(gis, state.user?.email);
+  const profile = await fetchProfile(token.token);
+  await adopt({ profile, ...token });
   return profile;
 }
 
@@ -298,9 +300,12 @@ export function hasDriveAccess(): boolean {
   return false;
 }
 
+/** Whether files in the visible folder of earlier versions can be read, so they can be copied. */
+export const canReadEarlierFiles = () => !!readJson<{ earlier?: boolean }>(localStorage, TOKEN_KEY)?.earlier;
+
 /** Drops a token Google rejected. A server session stays, so the next call refreshes it. */
 export function invalidateAccessToken() {
-  localStorage.removeItem(TOKEN_KEY);
+  localStorage.setItem(TOKEN_KEY, JSON.stringify({ exp: 0, earlier: canReadEarlierFiles() }));
   if (!isLinked()) emit({ hasToken: false });
 }
 

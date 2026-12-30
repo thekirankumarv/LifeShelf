@@ -12,7 +12,8 @@ export interface ProductDocument {
   size?: number;
   addedAt?: string;
   syncState?: SyncState;
-  webViewLink?: string;
+  /** In Drive's hidden folder. Files from earlier versions stay in the visible one until they are copied. */
+  hidden?: boolean;
 }
 
 export interface Reminder {
@@ -53,7 +54,6 @@ export interface Product {
   category: string;
   sellerName?: string;
   invoiceNumber?: string;
-  driveFolderId?: string;
   documents: ProductDocument[];
   customerCareNumber?: string;
   serviceCenterDetails?: string;
@@ -79,7 +79,7 @@ export interface ItemImage {
   syncState: SyncState;
   /** Small JPEG data URL, so lists show photos offline and backups stay small. */
   thumb?: string;
-  webViewLink?: string;
+  hidden?: boolean;
 }
 
 /** A medicine or a grocery/household item. Both sections share storage; each has its own fields and screens. */
@@ -122,8 +122,10 @@ export interface Category {
 
 export interface AppSettings {
   id: number;
+  /** Whether files and backups go to Drive. Stays with the device. */
+  driveOn?: boolean;
+  /** Visible folder used by earlier versions. */
   googleDriveFolderId?: string;
-  googleDriveFolderName?: string;
   browserNotificationsEnabled?: boolean;
   defaultReminderDays?: number[];
   defaultReminderTime?: string;
@@ -150,8 +152,8 @@ interface PendingUpload {
   /** …or a medicine/grocery photo. */
   itemId?: number;
   blob: Blob;
-  /** Set when replacing an existing Drive file. */
-  replaceFileId?: string;
+  /** The file takes the place of one already in Drive. */
+  replaces?: boolean;
 }
 
 const DEFAULT_CATEGORIES = [
@@ -270,5 +272,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
 export async function getSettings(): Promise<AppSettings> {
   return { ...DEFAULT_SETTINGS, ...(await db.settings.get(1)) };
 }
+
+/** Devices connected before `driveOn` existed have a folder instead. */
+export const usesDrive = (s: AppSettings) => s.driveOn ?? !!s.googleDriveFolderId;
 
 export const updateSettings = (changes: Partial<AppSettings>) => db.settings.update(1, changes);

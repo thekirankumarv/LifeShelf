@@ -1,25 +1,20 @@
 'use client';
 
-import { db, getSettings, uid, updateSettings, type DocumentKind, type ItemImage, type Product, type ProductDocument } from '@/lib/db';
+import { db, getSettings, uid, updateSettings, usesDrive, type DocumentKind, type ProductDocument } from '@/lib/db';
 import {
   DriveAuthError,
-  DriveError,
-  createDriveFolder,
-  deleteDriveFile,
+  createHidden,
   downloadDriveFile,
   getDriveFileMetadata,
-  isFolderMissing,
-  renameDriveFile,
-  updateDriveFile,
-  replaceDriveFile,
-  listDriveFiles,
-  uploadFileToDrive,
-  type DriveMeta,
+  isMissing,
+  listHidden,
+  removeHidden,
+  replaceHidden,
+  type DriveFile,
 } from '@/lib/google/drive';
-import { hasDriveAccess } from '@/lib/google/auth';
-import { safeDriveLink } from '@/lib/backup/sanitize';
-import { flushDriveTrash } from '@/lib/items';
-import { documentMeta, ensureLayout, forgetLayout, itemImageMeta, purchaseFolderMeta, purchaseFolderName } from '@/lib/google/vault';
+import { canReadEarlierFiles, hasDriveAccess } from '@/lib/google/auth';
+import { flushRemovals, removeStored } from '@/lib/items';
+import { fileName } from '@/lib/google/vault';
 
 export const DOC_KIND_LABEL: Record<DocumentKind, string> = {
   invoice: 'Invoice',
@@ -66,18 +61,15 @@ export async function attachDocuments(productId: number, files: File[], type: Do
 export async function replaceDocument(productId: number, doc: ProductDocument, file: File) {
   await db.transaction('rw', db.products, db.pendingUploads, async () => {
     await patchDoc(productId, doc.id, { mimeType: file.type, size: file.size, syncState: 'pending' });
-    await db.pendingUploads.put({ docId: doc.id, productId, blob: file, replaceFileId: doc.driveFileId || undefined });
+    await db.pendingUploads.put({ docId: doc.id, productId, blob: file, replaces: !!doc.driveFileId });
   });
   void syncPendingUploads();
 }
 
-export async function renameDocument(productId: number, doc: ProductDocument, name: string) {
-  if (doc.driveFileId) await renameDriveFile(doc.driveFileId, name);
-  await patchDoc(productId, doc.id, { name });
-}
+export const renameDocument = (productId: number, doc: ProductDocument, name: string) => patchDoc(productId, doc.id, { name });
 
 export async function deleteDocument(productId: number, doc: ProductDocument, alsoFromDrive: boolean) {
-  if (alsoFromDrive && doc.driveFileId && doc.syncState !== 'missing') await deleteDriveFile(doc.driveFileId);
+  if (alsoFromDrive && doc.driveFileId && doc.syncState !== 'missing') await removeStored(doc);
   await db.transaction('rw', db.products, db.pendingUploads, async () => {
     await patchDoc(productId, doc.id, null);
     await db.pendingUploads.delete(doc.id);
@@ -91,32 +83,8 @@ export async function getDocumentBlob(doc: ProductDocument): Promise<Blob> {
   return downloadDriveFile(doc.driveFileId);
 }
 
-async function ensureProductFolder(product: Product, rootId: string): Promise<string> {
-  if (product.driveFolderId) return product.driveFolderId;
-  const { purchasesId } = await ensureLayout(rootId);
-  const folder = await createDriveFolder(purchaseFolderName(product), purchasesId, purchaseFolderMeta(product));
-  await db.products.update(product.id!, { driveFolderId: folder.id });
-  product.driveFolderId = folder.id;
-  return folder.id;
-}
-
-/** Keeps the purchase's Drive folder named after it. Offline or signed out, "Sync now" catches up later. */
-export async function syncProductFolderName(productId: number) {
-  const product = await db.products.get(productId);
-  if (!product?.driveFolderId || !hasDriveAccess() || !navigator.onLine) return;
-  await updateDriveFile(product.driveFolderId, { name: purchaseFolderName(product), ...purchaseFolderMeta(product) }).catch(() => undefined);
-}
-
-/** Creates the purchase's Drive subfolder up front when Drive is ready; harmless to skip. */
-export async function tryCreateProductFolder(productId: number) {
-  const { googleDriveFolderId } = await getSettings();
-  const product = await db.products.get(productId);
-  if (!googleDriveFolderId || !product || !hasDriveAccess() || !navigator.onLine) return;
-  await ensureProductFolder(product, googleDriveFolderId).catch(() => undefined);
-}
-
 let syncing: Promise<SyncResult> | null = null;
-type SyncResult = { uploaded: number; failed: number; blocked?: 'offline' | 'auth' | 'no-folder' };
+type SyncResult = { uploaded: number; failed: number; blocked?: 'offline' | 'auth' | 'off' };
 
 export function syncPendingUploads(): Promise<SyncResult> {
   // The Web Lock stops the installed app and a browser tab from uploading the same file at once.
@@ -124,191 +92,154 @@ export function syncPendingUploads(): Promise<SyncResult> {
   return syncing;
 }
 
-/**
- * Uploads once per local id: each file is tagged with it, so an upload that finished but was never recorded
- * (page closed mid-sync) is picked up instead of sent again.
- */
-async function uploadOnce(id: string, blob: Blob, name: string, folderId: string, meta: DriveMeta) {
-  const [prior] = await listDriveFiles(`'${folderId}' in parents and appProperties has { key='uploadId' and value='${id}' } and trashed = false`);
-  return prior ?? uploadFileToDrive(blob, name, folderId, { ...meta, appProperties: { ...meta.appProperties, uploadId: id } });
+const lockedUploads = async (): Promise<SyncResult> => (navigator.locks ? navigator.locks.request('mw-uploads', runUploads) : runUploads());
+
+/** Uploads a file and makes sure all of it arrived. */
+async function send(blob: Blob, name: string, over?: DriveFile) {
+  const file = over ? await replaceHidden(over.id, blob) : await createHidden(blob, name);
+  if (Number(file.size) === blob.size) return file;
+  if (!over) await removeHidden(file.id);
+  throw new Error('The file did not reach Drive in full. LifeShelf will try again.');
 }
 
-const lockedUploads = async (): Promise<SyncResult> => (navigator.locks ? navigator.locks.request('mw-uploads', runUploads) : runUploads());
+/**
+ * Files are named after their local id, so an upload that finished but was never recorded (page closed mid-sync)
+ * is picked up instead of sent again.
+ */
+async function uploadOnce({ docId, blob, replaces }: { docId: string; blob: Blob; replaces?: boolean }) {
+  const [prior] = await listHidden(fileName(docId));
+  return prior && !replaces ? prior : send(blob, fileName(docId), prior);
+}
+
+type Stored = Pick<ProductDocument, 'driveFileId' | 'syncState' | 'hidden'>;
+type Owner = { productId?: number; itemId?: number };
+
+/** Updates a document or photo. False when it no longer exists, or `when` says it has changed since. */
+async function patchStored(owner: Owner, id: string, changes: Partial<Stored>, when: (f: Stored) => boolean = () => true) {
+  let found = false;
+  const patch = <T extends Stored & { id: string }>(files: T[]) =>
+    files.map((f) => {
+      if (f.id !== id || !when(f)) return f;
+      found = true;
+      return { ...f, ...changes };
+    });
+  if (owner.productId !== undefined) await db.products.where('id').equals(owner.productId).modify((p) => void (p.documents = patch(p.documents)));
+  else await db.items.where('id').equals(owner.itemId!).modify((i) => void (i.images = patch(i.images)));
+  return found;
+}
+
+const stored = (file: DriveFile) => ({ driveFileId: file.id, syncState: 'synced', hidden: true }) as const;
 
 async function runUploads(): Promise<SyncResult> {
   const result: SyncResult = { uploaded: 0, failed: 0 };
   if (!navigator.onLine) return { ...result, blocked: 'offline' };
   if (!hasDriveAccess()) return { ...result, blocked: 'auth' };
-  const { googleDriveFolderId: rootId } = await getSettings();
-  if (!rootId) return { ...result, blocked: 'no-folder' };
+  if (!usesDrive(await getSettings())) return { ...result, blocked: 'off' };
 
-  await flushDriveTrash();
-  for (const item of await db.pendingUploads.toArray()) {
-    if (item.itemId !== undefined) {
-      const outcome = await uploadItemImage(item.itemId, item.docId, item.blob, rootId);
-      if (outcome === 'auth') return { ...result, blocked: 'auth' };
-      if (outcome === 'ok') result.uploaded++;
-      if (outcome === 'failed') result.failed++;
-      continue;
-    }
-    if (item.productId === undefined) {
-      await db.pendingUploads.delete(item.docId);
-      continue;
-    }
-    const product = await db.products.get(item.productId);
-    const doc = product?.documents.find((d) => d.id === item.docId);
-    if (!product || !doc) {
-      await db.pendingUploads.delete(item.docId);
-      continue;
-    }
-    try {
-      const toFolder = async () =>
-        uploadOnce(doc.id, item.blob, doc.name, await ensureProductFolder(product, rootId), documentMeta(product, doc.type));
-      let file;
-      try {
-        file = item.replaceFileId ? await replaceDriveFile(item.replaceFileId, item.blob) : await toFolder();
-      } catch (e) {
-        if (!isFolderMissing(e)) throw e;
-        // The replaced file or the purchase folder was deleted in Drive.
-        try {
-          file = await toFolder();
-        } catch (e2) {
-          if (!isFolderMissing(e2)) throw e2;
-          await db.products.update(product.id!, { driveFolderId: undefined });
-          product.driveFolderId = undefined;
-          file = await toFolder();
-        }
-      }
-      await db.transaction('rw', db.products, db.pendingUploads, async () => {
-        await patchDoc(product.id!, doc.id, {
-          driveFileId: file.id,
-          webViewLink: safeDriveLink(file.webViewLink),
-          syncState: 'synced',
-        });
+  try {
+    await flushRemovals();
+    for (const item of await db.pendingUploads.toArray()) {
+      if (!(await patchStored(item, item.docId, {}))) {
         await db.pendingUploads.delete(item.docId);
-      });
-      result.uploaded++;
-    } catch (e) {
-      if (e instanceof DriveAuthError) return { ...result, blocked: 'auth' };
-      if (e instanceof DriveError && e.status === 404 && (await isRootMissing(rootId))) {
-        forgetLayout(rootId);
-        return { ...result, blocked: 'no-folder' };
+        continue;
       }
-      await patchDoc(product.id!, doc.id, { syncState: 'error' });
-      result.failed++;
+      try {
+        const file = await uploadOnce(item);
+        const kept = await db.transaction('rw', db.products, db.items, db.pendingUploads, async () => {
+          const found = await patchStored(item, item.docId, stored(file));
+          await db.pendingUploads.delete(item.docId);
+          return found;
+        });
+        // Deleted while it was uploading.
+        if (!kept) await removeHidden(file.id);
+        result.uploaded++;
+      } catch (e) {
+        if (e instanceof DriveAuthError) throw e;
+        await patchStored(item, item.docId, { syncState: 'error' });
+        result.failed++;
+      }
     }
+    await copyEarlierFiles();
+  } catch (e) {
+    if (e instanceof DriveAuthError) return { ...result, blocked: 'auth' };
+    throw e;
   }
   await updateSettings({ lastSyncAt: new Date().toISOString() });
   return result;
 }
 
-async function patchItemImage(itemId: number, imageId: string, changes: Partial<ItemImage>) {
-  await db.items
-    .where('id')
-    .equals(itemId)
-    .modify((i) => {
-      i.images = i.images.map((x) => (x.id === imageId ? { ...x, ...changes } : x));
-    });
+/** Every document and photo that has reached Drive. */
+async function storedFiles() {
+  const [products, items] = await Promise.all([db.products.toArray(), db.items.toArray()]);
+  return [
+    ...products.flatMap((p) => p.documents.map((file) => ({ owner: { productId: p.id } as Owner, file }))),
+    ...items.flatMap((i) => i.images.map((file) => ({ owner: { itemId: i.id } as Owner, file }))),
+  ].filter(({ file }) => file.driveFileId && file.syncState !== 'pending');
 }
 
-async function uploadItemImage(itemId: number, imageId: string, blob: Blob, rootId: string): Promise<'ok' | 'gone' | 'auth' | 'failed'> {
-  const owner = await db.items.get(itemId);
-  const image = owner?.images.find((x) => x.id === imageId);
-  if (!owner || !image) {
-    await db.pendingUploads.delete(imageId);
-    return 'gone';
-  }
-  try {
-    const layout = await ensureLayout(rootId);
-    const folder = layout.sectionIds[owner.section];
-    const file = await uploadOnce(imageId, blob, image.name.startsWith(owner.name) ? image.name : `${owner.name} - ${image.name}`, folder, itemImageMeta(owner));
-    await db.transaction('rw', db.items, db.pendingUploads, async () => {
-      await patchItemImage(itemId, imageId, { driveFileId: file.id, webViewLink: safeDriveLink(file.webViewLink), syncState: 'synced' });
-      await db.pendingUploads.delete(imageId);
-    });
-    return 'ok';
-  } catch (e) {
-    if (e instanceof DriveAuthError) return 'auth';
-    if (isFolderMissing(e)) forgetLayout(rootId);
-    await patchItemImage(itemId, imageId, { syncState: 'error' });
-    return 'failed';
-  }
-}
+export const isEarlier = (f: Stored) => !!f.driveFileId && !f.hidden;
 
-async function isRootMissing(rootId: string) {
-  try {
-    const f = await getDriveFileMetadata(rootId);
-    return !!f.trashed;
-  } catch (e) {
-    return isFolderMissing(e);
-  }
-}
-
-type VerifyResult = { checked: number; missing: number; rootOk: boolean };
+/** Files that could not be copied are left as they are and tried again the next time the app opens. */
+const tried = new Set<string>();
 
 /**
- * Checks every linked file still exists and tidies the Drive layout: purchase folders are named after the purchase
- * and live under Purchases/. Never deletes local records; flags missing files instead.
+ * Copies files from the visible folder of earlier versions into the hidden one. A record only switches over once its
+ * copy is complete, and the original is never changed, so this can stop anywhere and be run again.
  */
-export async function verifyDriveFiles(): Promise<VerifyResult> {
-  const { googleDriveFolderId: rootId } = await getSettings();
-  const rootOk = !!rootId && !(await isRootMissing(rootId));
-  const out: VerifyResult = { checked: 0, missing: 0, rootOk };
-  if (rootId && !rootOk) forgetLayout(rootId);
-  const purchasesId = rootOk ? (await ensureLayout(rootId!)).purchasesId : null;
-  for (const p of await db.products.toArray()) {
-    if (p.driveFolderId) {
-      const folder = await getDriveFileMetadata(p.driveFolderId).catch((e) => {
-        if (e instanceof DriveAuthError) throw e;
-        return isFolderMissing(e) ? 'missing' : null;
-      });
-      // A missing folder is recreated on the next upload.
-      if (folder === 'missing' || (folder && folder.trashed)) await db.products.update(p.id!, { driveFolderId: undefined });
-      else if (folder) {
-        const misplaced = purchasesId && !folder.parents?.includes(purchasesId);
-        if (misplaced || folder.name !== purchaseFolderName(p) || !folder.description) {
-          await updateDriveFile(
-            folder.id,
-            { name: purchaseFolderName(p), ...purchaseFolderMeta(p) },
-            misplaced ? { addParents: purchasesId!, removeParents: (folder.parents ?? []).join(',') } : undefined,
-          );
-        }
+async function copyEarlierFiles() {
+  const todo = (await storedFiles()).filter(({ file }) => isEarlier(file) && !tried.has(file.id));
+  if (!todo.length) return;
+  const copies = new Map((await listHidden()).reverse().map((f) => [f.name, f]));
+  for (const { owner, file } of todo) {
+    try {
+      const old = canReadEarlierFiles() ? await getDriveFileMetadata(file.driveFileId).catch((e) => (isMissing(e) ? null : Promise.reject(e))) : null;
+      const prior = copies.get(fileName(file.id));
+      let copy = prior;
+      // Another device may have made the copy, then an older version of the app replaced the original.
+      if (old && !old.trashed && (!prior || (old.modifiedTime ?? '') > (prior.modifiedTime ?? ''))) {
+        const blob = await downloadDriveFile(file.driveFileId);
+        if (old.size && Number(old.size) !== blob.size) throw new Error('The file did not download in full.');
+        copy = await send(blob, fileName(file.id), prior);
       }
-    }
-    for (const doc of p.documents) {
-      if (!doc.driveFileId || doc.syncState === 'pending') continue;
-      out.checked++;
-      try {
-        const meta = await getDriveFileMetadata(doc.driveFileId);
-        const missing = !!meta.trashed;
-        if (missing) out.missing++;
-        await patchDoc(p.id!, doc.id, {
-          syncState: missing ? 'missing' : 'synced',
-          name: meta.name,
-          webViewLink: safeDriveLink(meta.webViewLink),
-        });
-      } catch (e) {
-        if (e instanceof DriveAuthError) throw e;
-        if (isFolderMissing(e)) {
-          out.missing++;
-          await patchDoc(p.id!, doc.id, { syncState: 'missing' });
-        }
+      if (!copy) {
+        if (canReadEarlierFiles()) tried.add(file.id);
+        continue;
       }
+      const switched = await patchStored(owner, file.id, stored(copy), (f) => f.driveFileId === file.driveFileId && f.syncState !== 'pending');
+      // Deleted or replaced on this device meanwhile. A pending replacement finds the copy by name.
+      if (!switched && !prior && !(await db.pendingUploads.get(file.id))) await removeHidden(copy.id);
+    } catch (e) {
+      if (e instanceof DriveAuthError) throw e;
+      tried.add(file.id);
+      console.warn('A file could not be copied to the hidden folder', e);
     }
   }
-  for (const item of await db.items.toArray()) {
-    for (const image of item.images) {
-      if (!image.driveFileId || image.syncState === 'pending') continue;
+}
+
+type VerifyResult = { checked: number; missing: number };
+
+/** Checks every linked file still exists. Never deletes local records; flags missing files instead. */
+export async function verifyDriveFiles(): Promise<VerifyResult> {
+  const out: VerifyResult = { checked: 0, missing: 0 };
+  const hidden = await listHidden();
+  const ids = new Set(hidden.map((f) => f.id));
+  const names = new Map(hidden.map((f) => [f.name, f]));
+  for (const { owner, file } of await storedFiles()) {
+    const unchanged = (f: Stored) => f.driveFileId === file.driveFileId && f.syncState !== 'pending';
+    if (isEarlier(file)) {
+      if (!canReadEarlierFiles()) continue;
+      const old = await getDriveFileMetadata(file.driveFileId).catch((e) => (isMissing(e) ? null : Promise.reject(e)));
       out.checked++;
-      const meta = await getDriveFileMetadata(image.driveFileId).catch((e) => {
-        if (e instanceof DriveAuthError) throw e;
-        return isFolderMissing(e) ? null : undefined;
-      });
-      if (meta === undefined) continue;
-      const missing = !meta || !!meta.trashed;
+      const missing = !old || !!old.trashed;
       if (missing) out.missing++;
-      await patchItemImage(item.id!, image.id, { syncState: missing ? 'missing' : 'synced' });
+      await patchStored(owner, file.id, { syncState: missing ? 'missing' : 'synced' }, unchanged);
+      continue;
     }
+    out.checked++;
+    const same = ids.has(file.driveFileId) ? undefined : names.get(fileName(file.id));
+    const missing = !ids.has(file.driveFileId) && !same;
+    if (missing) out.missing++;
+    await patchStored(owner, file.id, same ? stored(same) : { syncState: missing ? 'missing' : 'synced' }, unchanged);
   }
   await updateSettings({ lastSyncAt: new Date().toISOString() });
   return out;
