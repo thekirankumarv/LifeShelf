@@ -176,7 +176,7 @@ const HIDDEN = 'hidden:';
 type Stored = { driveFileId: string; hidden?: boolean };
 
 /** Drive files to remove once Drive is reachable. Kept in localStorage so it survives reloads. */
-export function queueRemoval(files: Stored[]) {
+function queueRemoval(files: Stored[]) {
   const ids = files.filter((f) => f.driveFileId).map((f) => (f.hidden ? HIDDEN : '') + f.driveFileId);
   if (!ids.length) return;
   try {

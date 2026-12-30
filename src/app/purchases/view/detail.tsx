@@ -5,7 +5,6 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { addMonths, format } from 'date-fns';
 import { ArrowLeft, CalendarPlus, ClipboardCheck, MoreHorizontal, Pencil, Phone, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { flushRemovals, queueRemoval } from '@/lib/items';
 import { db, uid, type Claim } from '@/lib/db';
 import { formatMoney, useNow, useProduct, type ProductView } from '@/lib/hooks';
 import { calcExpiry, describeLeft, formatDuration, parseDay, toDay } from '@/lib/warranty';
@@ -39,11 +38,11 @@ export default function PurchaseDetail() {
   const tone = STATUS_TONE[product.derived];
 
   const remove = async () => {
-    const files = product.documents.length;
+    const synced = product.documents.some((d) => d.driveFileId);
     if (!(await confirm({
       title: `Delete ${product.name}?`,
-      body: files
-        ? `The purchase and its ${files === 1 ? 'document' : `${files} documents`} are deleted for good, from this device and from LifeShelf’s hidden folder in Drive. Download anything you want to keep first.`
+      body: synced
+        ? 'The purchase is removed from this device. Its documents stay in your Drive, so restoring a backup brings them back.'
         : 'The purchase and its details are removed from this device.',
       confirm: 'Delete purchase',
       danger: true,
@@ -52,9 +51,6 @@ export default function PurchaseDetail() {
       await db.pendingUploads.where('productId').equals(product.id!).delete();
       await db.products.delete(product.id!);
     });
-    // Files from earlier versions stay in their visible folder, as they always have.
-    queueRemoval(product.documents.filter((d) => d.hidden));
-    void flushRemovals();
     toast('Purchase deleted');
     router.push('/purchases');
   };
